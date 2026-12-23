@@ -1,0 +1,122 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --bg: #f8f5f1;
+  --surface: #ffffff;
+  --ink: #262321;
+  --muted: #667085;
+  --line: #e9e1da;
+  --accent: #c3430c;
+  --accent-hover: #a93411;
+  --dark: #211d1b;
+  --radius: 13px;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    min-height: 100%;
+    font-family: var(--font-sans);
+    color: var(--ink);
+    background-color: var(--bg);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  :is(button, a, input, select, textarea):focus-visible {
+    outline: 2px solid #d97736;
+    outline-offset: 2px;
+  }
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom hairline scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #d8cfc7;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #bcae9f;
+}
+
+/* Printable Vehicle Use Agreement */
+@page {
+  size: A4;
+  margin: 11mm;
+}
+
+@media print {
+  body {
+    background: #fff !important;
+    margin: 0 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .agreement-print-root {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #fff !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    overflow: visible !important;
+  }
+  .agreement-paper {
+    box-shadow: none !important;
+    border: 0 !important;
+    padding: 0 !important;
+    color: #000 !important;
+    font-size: 10.2pt !important;
+    line-height: 1.28 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .agreement-highlight {
+    color: #a32720 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

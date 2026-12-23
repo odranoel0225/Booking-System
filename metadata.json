@@ -1,0 +1,6 @@
+{
+  "name": "RJEY Car Rental Services — Rental Management",
+  "description": "Manage your rental fleet, bookings, payments, vehicle use agreements, and GPS trackers for RJEY Car Rental Services in Lucena City.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
