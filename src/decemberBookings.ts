@@ -644,11 +644,25 @@ const DEC_2026_SEEDS: DecBookingSeed[] = [
 ];
 
 export function createDecember2026Bookings(): Booking[] {
+  const chronological = [...DEC_2026_SEEDS].sort((a, b) => {
+    const startCmp = a.start.localeCompare(b.start);
+    return startCmp !== 0 ? startCmp : a.seq - b.seq;
+  });
+  const seqByYear: Record<string, number> = {};
+  const refBySeq = new Map<number, string>();
+  for (const seed of chronological) {
+    const year = seed.start.slice(0, 4);
+    const mmdd = `${seed.start.slice(5, 7)}${seed.start.slice(8, 10)}`;
+    const nextNum = (seqByYear[year] || 0) + 1;
+    seqByYear[year] = nextNum;
+    refBySeq.set(seed.seq, `RJ-${year}-${mmdd}-${String(nextNum).padStart(4, '0')}`);
+  }
+
   return DEC_2026_SEEDS.map((seed) => {
     const pad = String(seed.seq).padStart(4, '0');
     return {
       id: `dec26-${pad}`,
-      reference: `RF-2612-${pad}`,
+      reference: refBySeq.get(seed.seq) || `RJ-2026-1201-${pad}`,
       vehicleId: seed.vehicleId,
       customer: seed.customer,
       phone: '',
@@ -669,9 +683,14 @@ export function createDecember2026Bookings(): Booking[] {
       northLuzonFee: 0,
       priceOverride: seed.total,
       total: seed.total,
-      paid: seed.status === 'Cancelled' ? 0 : seed.total,
+      paid:
+        seed.status === 'Cancelled'
+          ? 0
+          : seed.status === 'Reserved'
+          ? Math.min(500, seed.total)
+          : seed.total,
       verification: 'Verified' as const,
-      reservationFeePaid: seed.total > 0,
+      reservationFeePaid: seed.total > 0 || seed.seq === 16,
       notes: seed.notes,
       createdAt: `${seed.start}:00+08:00`,
     };

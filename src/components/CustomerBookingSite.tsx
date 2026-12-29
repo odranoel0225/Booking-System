@@ -47,6 +47,7 @@ import {
   getManilaNowInput,
   getManilaTodayDate,
   getNorthBicolRate,
+  getUnavailableOverlap,
   hasBookingOverlap,
   hasMaintenanceOverlap,
   isFullDayOnlyDestination,
@@ -60,7 +61,9 @@ interface CustomerBookingSiteProps {
   paymentQr: PaymentQrConfig;
   heroBanner?: HeroBannerConfig;
   onlineBookingEnabled: boolean;
-  onSubmitBooking: (booking: Booking) => void;
+  lastBookingSeqByYear?: Record<string, number>;
+  loading?: boolean;
+  onSubmitBooking: (booking: Booking) => Promise<void> | void;
   onOpenOwnerPortal: () => void;
 }
 
@@ -77,6 +80,8 @@ export function CustomerBookingSite({
   paymentQr,
   heroBanner,
   onlineBookingEnabled,
+  lastBookingSeqByYear,
+  loading = false,
   onSubmitBooking,
   onOpenOwnerPortal,
 }: CustomerBookingSiteProps) {
@@ -217,6 +222,14 @@ export function CustomerBookingSite({
               <Phone size={15} aria-hidden="true" />
               {BUSINESS_PROFILE.phone}
             </a>
+            <button
+              type="button"
+              onClick={onOpenOwnerPortal}
+              className="inline-flex min-h-[42px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#d8dbe0] bg-white px-3.5 text-sm font-semibold text-[#344054] transition hover:border-[#c3430c] hover:text-[#c3430c]"
+            >
+              <Lock size={15} aria-hidden="true" />
+              <span>Admin Sign In</span>
+            </button>
             <button
               type="button"
               onClick={focusSchedule}
@@ -513,7 +526,21 @@ export function CustomerBookingSite({
             </div>
           )}
 
-          {!hasSearched || !scheduleValid ? (
+          {loading ? (
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+              {[0, 1, 2].map((idx) => (
+                <div
+                  key={idx}
+                  className="h-[340px] animate-pulse rounded-2xl border border-[#e8e0d9] bg-white p-4"
+                >
+                  <div className="h-44 rounded-xl bg-[#f1ece6]" />
+                  <div className="mt-4 h-5 w-2/3 rounded bg-[#f1ece6]" />
+                  <div className="mt-2 h-4 w-1/2 rounded bg-[#f5f1ec]" />
+                  <div className="mt-6 h-10 rounded-lg bg-[#f1ece6]" />
+                </div>
+              ))}
+            </div>
+          ) : !hasSearched || !scheduleValid ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-[#e8e0d9] bg-white px-6 py-16 text-center">
               <CarFront size={28} className="mb-3 text-[#9aa4b3]" aria-hidden="true" />
               <h3 className="text-lg font-bold text-[#242121]">
@@ -537,8 +564,9 @@ export function CustomerBookingSite({
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
               {filteredVehicles.map((vehicle) => {
                 const isMaintenance = hasMaintenanceOverlap(vehicle, pickup, dropoff);
+                const unavailableRange = getUnavailableOverlap(vehicle, pickup, dropoff);
                 const conflict = hasBookingOverlap(bookings, vehicle.id, pickup, dropoff);
-                const available = !isMaintenance && !conflict;
+                const available = !isMaintenance && !unavailableRange && !conflict;
                 const price = calculateBookingPrice(
                   vehicle,
                   pickup,
@@ -589,6 +617,8 @@ export function CustomerBookingSite({
                           className={`whitespace-nowrap rounded-md px-2 py-1 text-xs font-semibold ${
                             available
                               ? 'bg-[#dff6e9] text-[#076347]'
+                              : unavailableRange && !isMaintenance && !conflict
+                              ? 'bg-[#ffedd5] text-[#9a3412]'
                               : 'bg-[#fff0cb] text-[#875400]'
                           }`}
                         >
@@ -596,6 +626,8 @@ export function CustomerBookingSite({
                             ? 'Available'
                             : isMaintenance
                             ? 'Maintenance'
+                            : unavailableRange
+                            ? 'Unavailable'
                             : 'Booked'}
                         </span>
                       </div>
@@ -617,6 +649,13 @@ export function CustomerBookingSite({
                         <div className="mt-2.5 rounded-lg border border-[#f2d38a] bg-[#fffaf0] px-2.5 py-1.5 text-[11px] font-medium text-[#875400]">
                           Under repair until {formatDateTimePHT(vehicle.maintenanceEnd)} —
                           available for later dates
+                        </div>
+                      )}
+
+                      {!isMaintenance && unavailableRange && (
+                        <div className="mt-2.5 rounded-lg border border-[#fdba74] bg-[#fff7ed] px-2.5 py-1.5 text-[11px] font-medium text-[#9a3412]">
+                          Unavailable {formatDateTimePHT(unavailableRange.start)} –{' '}
+                          {formatDateTimePHT(unavailableRange.end)} — choose other dates
                         </div>
                       )}
 
@@ -857,7 +896,7 @@ export function CustomerBookingSite({
             onClick={onOpenOwnerPortal}
             className="font-semibold text-[#c3430c] underline underline-offset-2 hover:text-[#a93411]"
           >
-            Owner workspace
+            Admin &amp; Partner Login
           </button>
         </div>
       </footer>
@@ -870,6 +909,8 @@ export function CustomerBookingSite({
           initialDestination={destination}
           serviceFees={serviceFees}
           paymentQr={paymentQr}
+          existingBookings={bookings}
+          lastBookingSeqByYear={lastBookingSeqByYear}
           onSubmitBooking={onSubmitBooking}
           onClose={() => setSelectedVehicle(null)}
         />

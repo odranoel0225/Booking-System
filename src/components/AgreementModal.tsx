@@ -11,6 +11,7 @@ import {
 interface AgreementModalProps {
   booking: Booking;
   vehicle: Vehicle | undefined;
+  readOnly?: boolean;
   onSaveAgreement: (bookingId: string, agreement: AgreementRecord) => void;
   onClose: () => void;
 }
@@ -18,6 +19,7 @@ interface AgreementModalProps {
 export function AgreementModal({
   booking,
   vehicle,
+  readOnly = false,
   onSaveAgreement,
   onClose,
 }: AgreementModalProps) {
@@ -69,14 +71,16 @@ export function AgreementModal({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setEditing((v) => !v)}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#d9d1c9] bg-white px-3 text-xs font-semibold text-[#332824] hover:bg-[#faf6f2]"
-            >
-              <Pencil size={14} aria-hidden="true" />
-              {editing ? 'Preview document' : 'Edit details'}
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => setEditing((v) => !v)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#d9d1c9] bg-white px-3 text-xs font-semibold text-[#332824] hover:bg-[#faf6f2]"
+              >
+                <Pencil size={14} aria-hidden="true" />
+                {editing ? 'Preview document' : 'Edit details'}
+              </button>
+            )}
             <button
               type="button"
               onClick={handlePrint}

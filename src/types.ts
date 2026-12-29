@@ -2,8 +2,10 @@ export type NavTab =
   | 'Overview'
   | 'Fleet'
   | 'Bookings'
+  | 'Block list'
   | 'GPS tracking'
   | 'Payments'
+  | 'Expenses'
   | 'Settings';
 
 export type VehicleCategory =
@@ -21,8 +23,16 @@ export type VehicleRentalStatus =
   | 'Available'
   | 'On rent'
   | 'Reserved'
+  | 'Unavailable'
   | 'Maintenance'
   | 'Draft';
+
+export interface VehicleUnavailableRange {
+  id: string;
+  start: string;  // YYYY-MM-DDTHH:mm (Asia/Manila)
+  end: string;    // YYYY-MM-DDTHH:mm (Asia/Manila)
+  reason?: string;
+}
 
 export type SampleImageKey =
   | 'veloz'
@@ -52,6 +62,7 @@ export interface Vehicle {
   maintenanceStart?: string;
   maintenanceEnd?: string;
   maintenanceNote?: string;
+  unavailableDates?: VehicleUnavailableRange[];
   draft: boolean;
   onlineBooking: boolean;
   sampleImage?: SampleImageKey;
@@ -64,9 +75,69 @@ export interface Vehicle {
   lng?: number;
   speedKph?: number;
   notes: string;
+  monthlyAmortization?: number;
+  loanBank?: string;
+  loanDueDay?: number;
+  loanStartMonth?: string; // YYYY-MM
+  loanEndMonth?: string;   // YYYY-MM
+  monthlyGpsLoad?: number;
+}
+
+export type ExpenseCategory =
+  | 'maintenance'
+  | 'gps_load'
+  | 'car_wash'
+  | 'registration_insurance'
+  | 'fuel_toll'
+  | 'other';
+
+export interface VehicleExpense {
+  id: string;
+  vehicleId: string; // Owned vehicle ID or 'fleet'
+  category: ExpenseCategory;
+  date: string; // YYYY-MM-DD (Asia/Manila)
+  amount: number;
+  title: string;
+  vendor?: string;
+  odometerKm?: number;
+  notes: string;
+  createdAt: string;
+}
+
+export interface SubconExpense extends VehicleExpense {
+  subconUid: string;
+}
+
+export type BlockListReason =
+  | 'rent_tangay'
+  | 'rent_sangla'
+  | 'unpaid_rental'
+  | 'scam_fake_id'
+  | 'unit_damage'
+  | 'late_return'
+  | 'other';
+
+export type BlockListSeverity = 'high' | 'medium';
+
+export interface BlockListEntry {
+  id: string;
+  fullName: string;
+  aliases?: string;
+  phone?: string;
+  idNumber?: string;
+  address?: string;
+  reason: BlockListReason;
+  severity: BlockListSeverity;
+  incidentDate?: string; // YYYY-MM-DD
+  sourceLabel?: string;  // e.g., RJEY Incident, PH Car Rental Watch FB Group
+  proofLinks?: string[]; // Up to 10 validated http(s) URLs (Facebook post links, etc.)
+  notes: string;
+  createdBy?: string;
+  createdAt: string;
 }
 
 export type BookingStatus = 'Reserved' | 'Active' | 'Completed' | 'Cancelled';
+export type BookingSource = 'rjey' | 'online' | 'subcon';
 export type DriveMode = 'self' | 'driver';
 export type HandoffMode = 'pickup' | 'delivery';
 export type DestinationMode = 'standard' | 'bicol' | 'north';
@@ -145,6 +216,7 @@ export interface Booking {
   deliveryFee: number;
   northLuzonFee: number;
   priceOverride?: number;
+  driverFeeOverride?: number;
   total: number;
   paid: number;
   verification: VerificationStatus;
@@ -152,6 +224,8 @@ export interface Booking {
   receiptName?: string;
   notes: string;
   agreement?: AgreementRecord;
+  bookingSource?: BookingSource;
+  createdByUid?: string;
   createdAt: string;
 }
 
@@ -191,6 +265,7 @@ export type PermissionKey =
   | 'bookingsCancelDelete'
   | 'gpsTracking'
   | 'payments'
+  | 'expenses'
   | 'settings';
 
 export interface UserAccount {
@@ -209,6 +284,25 @@ export interface UserAccount {
 export interface AccessControlState {
   users: UserAccount[];
   activeUserId: string;
+}
+
+export interface StaffAccount {
+  id: string;           // Firebase Auth UID (Firestore document ID)
+  username: string;     // normalized login username (no email verification needed)
+  name: string;         // employee display name
+  active: boolean;      // pause or grant access immediately
+  permissions: Record<PermissionKey, boolean>;
+  createdAt: string;
+}
+
+export interface SubconAccount {
+  id: string;           // Firebase Auth UID (Firestore document ID)
+  username: string;     // normalized login username or email (no verification needed)
+  name: string;         // subcon owner display name
+  vehicleIds: string[]; // assigned vehicle IDs (1..30)
+  active: boolean;      // pause or grant access immediately
+  notes?: string;
+  createdAt: string;
 }
 
 export type HeroBannerFont =
@@ -247,6 +341,8 @@ export interface HeroBannerConfig {
 export interface WorkspaceState {
   vehicles: Vehicle[];
   bookings: Booking[];
+  expenses?: VehicleExpense[];
+  blockList?: BlockListEntry[];
   categoryRates: CategoryRatesMap;
   serviceFees: ServiceFees;
   onlineBookingEnabled: boolean;
@@ -254,6 +350,8 @@ export interface WorkspaceState {
   paymentQr: PaymentQrConfig;
   heroBanner?: HeroBannerConfig;
   accessControl?: AccessControlState;
+  staffAccounts?: StaffAccount[];
+  subconAccounts?: SubconAccount[];
   usingSampleData: boolean;
 }
 
@@ -265,3 +363,12 @@ export type PaymentPeriod =
   | 'year'
   | 'date'
   | 'range';
+
+export interface AnalyticsPeriodFilter {
+  period: PaymentPeriod;
+  month: string;      // YYYY-MM
+  year: string;       // YYYY
+  customDate: string; // YYYY-MM-DD
+  rangeFrom: string;  // YYYY-MM-DD
+  rangeTo: string;    // YYYY-MM-DD
+}

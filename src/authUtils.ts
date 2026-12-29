@@ -51,6 +51,12 @@ export const PERMISSION_META: Array<{
     group: 'Finance & Admin',
   },
   {
+    key: 'expenses',
+    label: 'Expenses & amortization',
+    description: 'Manage owned-unit maintenance costs, GPS data load, and bank loans.',
+    group: 'Finance & Admin',
+  },
+  {
     key: 'settings',
     label: 'Settings & permissions',
     description: 'Manage business rates, payment QR, backups, and user access.',
@@ -66,6 +72,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: Record<PermissionKey, boolean> = {
   bookingsCancelDelete: true,
   gpsTracking: true,
   payments: true,
+  expenses: true,
   settings: true,
 };
 
@@ -77,6 +84,7 @@ export const DEFAULT_EMPLOYEE_PERMISSIONS: Record<PermissionKey, boolean> = {
   bookingsCancelDelete: false,
   gpsTracking: true,
   payments: false,
+  expenses: false,
   settings: false,
 };
 

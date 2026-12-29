@@ -18,6 +18,7 @@ import type {
   ServiceFees,
   Vehicle,
   VehicleRentalStatus,
+  VehicleUnavailableRange,
 } from './types';
 
 export function formatPHP(amount: number): string {
@@ -211,7 +212,8 @@ export function calculateBookingPrice(
   end: string,
   options: RentalOptions,
   serviceFees: ServiceFees,
-  priceOverride?: number
+  priceOverride?: number,
+  driverFeeOverride?: number
 ): {
   baseRate: number;
   driverFee: number;
@@ -240,8 +242,19 @@ export function calculateBookingPrice(
     typeof priceOverride === 'number' && Number.isFinite(priceOverride) && priceOverride >= 0
       ? Math.round(priceOverride * 100) / 100
       : computedBase;
+  const defaultDriverRate =
+    typeof serviceFees.driver === 'number' && Number.isFinite(serviceFees.driver)
+      ? Math.max(0, serviceFees.driver)
+      : DRIVER_FEE_PER_DAY;
+  const computedDriverFee = Math.round(defaultDriverRate * units.totalDays * 100) / 100;
   const driverFee =
-    options.drive === 'driver' ? (serviceFees.driver || DRIVER_FEE_PER_DAY) * units.totalDays : 0;
+    options.drive === 'driver'
+      ? typeof driverFeeOverride === 'number' &&
+        Number.isFinite(driverFeeOverride) &&
+        driverFeeOverride >= 0
+        ? Math.round(driverFeeOverride * 100) / 100
+        : computedDriverFee
+      : 0;
   const deliveryFee =
     options.drive === 'self' && options.handoff === 'delivery'
       ? serviceFees.delivery
@@ -298,6 +311,42 @@ export function hasMaintenanceOverlap(
   return true;
 }
 
+export function isVehicleUnavailableAt(
+  vehicle: Pick<Vehicle, 'unavailableDates'>,
+  at: string
+): VehicleUnavailableRange | undefined {
+  const ranges = vehicle.unavailableDates;
+  if (!Array.isArray(ranges) || ranges.length === 0) return undefined;
+  return ranges.find(
+    (r) => Boolean(r.start) && Boolean(r.end) && r.start <= at && r.end > at
+  );
+}
+
+export function getUnavailableOverlap(
+  vehicle: Pick<Vehicle, 'unavailableDates'>,
+  start: string,
+  end: string
+): VehicleUnavailableRange | undefined {
+  const ranges = vehicle.unavailableDates;
+  if (!Array.isArray(ranges) || ranges.length === 0 || !start || !end || end <= start) {
+    return undefined;
+  }
+  return ranges.find(
+    (r) => Boolean(r.start) && Boolean(r.end) && r.start < end && r.end > start
+  );
+}
+
+export function getUpcomingUnavailableRanges(
+  vehicle: Pick<Vehicle, 'unavailableDates'>,
+  nowInput: string = getManilaNowInput()
+): VehicleUnavailableRange[] {
+  const ranges = vehicle.unavailableDates;
+  if (!Array.isArray(ranges) || ranges.length === 0) return [];
+  return ranges
+    .filter((r) => Boolean(r.start) && Boolean(r.end) && r.end > nowInput)
+    .sort((a, b) => a.start.localeCompare(b.start));
+}
+
 export function getVehicleRentalStatus(
   vehicle: Vehicle,
   bookings: Booking[],
@@ -307,6 +356,9 @@ export function getVehicleRentalStatus(
   if (isVehicleInMaintenanceAt(vehicle, nowInput)) return 'Maintenance';
   if (bookings.some((b) => b.vehicleId === vehicle.id && b.status === 'Active')) {
     return 'On rent';
+  }
+  if (isVehicleUnavailableAt(vehicle, nowInput)) {
+    return 'Unavailable';
   }
   if (
     bookings.some(
@@ -364,7 +416,7 @@ export function getPaymentStatusLabel(booking: Booking): string {
     return 'Awaiting review';
   }
   if (booking.status === 'Cancelled' && booking.paid === 0) return 'No payment';
-  if (booking.total === 0) return 'No charge';
+  if (booking.total === 0) return booking.paid > 0 ? 'Paid' : 'No charge';
   if (booking.paid >= booking.total) return 'Paid';
   if (booking.paid > 0) return 'Partial';
   return 'Unpaid';
@@ -383,6 +435,8 @@ export function getToneClasses(label: string): string {
       return 'text-[#1958a6] bg-[#e4efff] border-[#b9d3fa]';
     case 'Reserved':
       return 'text-[#6935ad] bg-[#f1e8ff] border-[#d8c2f8]';
+    case 'Unavailable':
+      return 'text-[#9a3412] bg-[#ffedd5] border-[#fdba74]';
     case 'Partial':
       return 'text-[#985408] bg-[#fff1dd] border-[#f0c79c]';
     case 'Pending verification':
@@ -607,11 +661,85 @@ export function exportToCsv(filename: string, rows: Array<Array<string | number>
   URL.revokeObjectURL(url);
 }
 
-export function generateBookingReference(): string {
-  const today = getManilaTodayDate();
-  const ym = today.slice(2, 7).replace('-', '');
-  const rand = Math.floor(1000 + Math.random() * 9000);
-  return `RF-${ym}-${rand}`;
+const RJ_REF_PATTERN = /^RJ-(\d{4})-(\d{4})-(\d+)$/i;
+
+function getBookingDateParts(start?: string): { year: string; mmdd: string } {
+  const datePart =
+    start && /^\d{4}-\d{2}-\d{2}/.test(start)
+      ? start.slice(0, 10)
+      : getManilaTodayDate();
+  return {
+    year: datePart.slice(0, 4),
+    mmdd: `${datePart.slice(5, 7)}${datePart.slice(8, 10)}`,
+  };
+}
+
+export function extractBookingSeqByYear(
+  bookings: Array<{ reference?: string; start?: string }>
+): Record<string, number> {
+  const seqByYear: Record<string, number> = {};
+  for (const b of bookings) {
+    const match = b.reference?.trim().match(RJ_REF_PATTERN);
+    if (match) {
+      const year = match[1];
+      const num = Number.parseInt(match[3], 10);
+      if (Number.isFinite(num) && num > (seqByYear[year] || 0)) {
+        seqByYear[year] = num;
+      }
+    }
+  }
+  return seqByYear;
+}
+
+export function generateBookingReference(
+  start?: string,
+  existingBookings: Array<{ reference?: string; start?: string }> = [],
+  minSeqByYear?: Record<string, number>
+): string {
+  const { year, mmdd } = getBookingDateParts(start);
+  const parsedMap = extractBookingSeqByYear(existingBookings);
+  const highestParsed = parsedMap[year] || 0;
+  const highestFloor =
+    minSeqByYear && typeof minSeqByYear[year] === 'number' && Number.isFinite(minSeqByYear[year])
+      ? minSeqByYear[year]
+      : 0;
+  const nextSeq = Math.max(highestParsed, highestFloor) + 1;
+  return `RJ-${year}-${mmdd}-${String(nextSeq).padStart(4, '0')}`;
+}
+
+export function renumberBookingsChronologically(bookings: Booking[]): {
+  bookings: Booking[];
+  changed: boolean;
+  seqByYear: Record<string, number>;
+} {
+  const ordered = [...bookings].sort((a, b) => {
+    const startCmp = (a.start || '').localeCompare(b.start || '');
+    if (startCmp !== 0) return startCmp;
+    const createdCmp = (a.createdAt || '').localeCompare(b.createdAt || '');
+    if (createdCmp !== 0) return createdCmp;
+    return (a.id || '').localeCompare(b.id || '');
+  });
+
+  const seqByYear: Record<string, number> = {};
+  const nextRefById = new Map<string, string>();
+  for (const b of ordered) {
+    const { year, mmdd } = getBookingDateParts(b.start || b.createdAt);
+    const nextSeq = (seqByYear[year] || 0) + 1;
+    seqByYear[year] = nextSeq;
+    nextRefById.set(b.id, `RJ-${year}-${mmdd}-${String(nextSeq).padStart(4, '0')}`);
+  }
+
+  let changed = false;
+  const updated = bookings.map((b) => {
+    const nextRef = nextRefById.get(b.id);
+    if (nextRef && nextRef !== b.reference) {
+      changed = true;
+      return { ...b, reference: nextRef };
+    }
+    return b;
+  });
+
+  return { bookings: updated, changed, seqByYear };
 }
 
 export function formatVehicleTypeLabel(type: string, seats?: string): string {

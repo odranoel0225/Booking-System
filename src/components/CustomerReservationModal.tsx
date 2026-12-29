@@ -34,6 +34,9 @@ import {
   formatVehicleTypeLabel,
   generateBookingReference,
   getManilaNowInput,
+  getUnavailableOverlap,
+  hasBookingOverlap,
+  hasMaintenanceOverlap,
   tokenizeAgreementParagraph,
 } from '../utils';
 import { VehicleThumb } from './VehicleThumb';
@@ -45,7 +48,9 @@ interface CustomerReservationModalProps {
   initialDestination: DestinationMode;
   serviceFees: ServiceFees;
   paymentQr: PaymentQrConfig;
-  onSubmitBooking: (booking: Booking) => void;
+  existingBookings?: Booking[];
+  lastBookingSeqByYear?: Record<string, number>;
+  onSubmitBooking: (booking: Booking) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -64,6 +69,8 @@ export function CustomerReservationModal({
   initialDestination,
   serviceFees,
   paymentQr,
+  existingBookings = [],
+  lastBookingSeqByYear,
   onSubmitBooking,
   onClose,
 }: CustomerReservationModalProps) {
@@ -91,6 +98,7 @@ export function CustomerReservationModal({
   const [agreedTerms, setAgreedTerms] = useState(false);
   const [showFullAgreement, setShowFullAgreement] = useState(false);
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [submittedBooking, setSubmittedBooking] = useState<Booking | null>(null);
 
   const options = useMemo(
@@ -150,14 +158,29 @@ export function CustomerReservationModal({
     setStep((s) => Math.min(STEPS.length - 1, s + 1));
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     setError('');
     if (!agreedTerms) {
       setError('Please confirm that you have read and agree to the Vehicle Use Agreement.');
       return;
     }
+    if (submitting) return;
+    if (
+      hasMaintenanceOverlap(vehicle, start, end) ||
+      getUnavailableOverlap(vehicle, start, end) ||
+      hasBookingOverlap(existingBookings, vehicle.id, start, end)
+    ) {
+      setError(
+        'This vehicle is no longer available for the selected schedule. Please close and choose another date or car.'
+      );
+      return;
+    }
 
-    const reference = generateBookingReference();
+    const reference = generateBookingReference(
+      start,
+      existingBookings,
+      lastBookingSeqByYear
+    );
     const docSummary = [
       idFileName ? `ID: ${idFileName}` : '',
       licenseFileName ? `License: ${licenseFileName}` : '',
@@ -207,8 +230,17 @@ export function CustomerReservationModal({
     }
     newBooking.agreement = agreement;
 
-    onSubmitBooking(newBooking);
-    setSubmittedBooking(newBooking);
+    try {
+      setSubmitting(true);
+      await onSubmitBooking(newBooking);
+      setSubmittedBooking(newBooking);
+    } catch {
+      setError(
+        'Could not submit your reservation right now. Please try again or call RJEY directly.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -848,9 +880,10 @@ export function CustomerReservationModal({
                 <button
                   type="button"
                   onClick={handleConfirm}
-                  className="inline-flex min-h-[44px] min-w-[170px] items-center justify-center gap-1.5 rounded-[9px] bg-[#c3430c] px-5 text-sm font-bold text-white hover:bg-[#a7370c]"
+                  disabled={submitting}
+                  className="inline-flex min-h-[44px] min-w-[170px] items-center justify-center gap-1.5 rounded-[9px] bg-[#c3430c] px-5 text-sm font-bold text-white hover:bg-[#a7370c] disabled:opacity-60"
                 >
-                  Submit reservation
+                  {submitting ? 'Submitting…' : 'Submit reservation'}
                 </button>
               )}
             </div>

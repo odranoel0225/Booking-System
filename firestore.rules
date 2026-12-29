@@ -1,0 +1,773 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'rjeycarrentalservices@gmail.com' ||
+        request.auth.token.email == 'odranoel0225@gmail.com'
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Staff / Employee accounts (username + passcode login — no email verification required)
+    function staffDocPath() {
+      return /databases/$(database)/documents/staffAccounts/$(request.auth.uid);
+    }
+
+    function isActiveStaff() {
+      return isSignedIn() &&
+        exists(staffDocPath()) &&
+        get(staffDocPath()).data.active == true;
+    }
+
+    function staffHasPerm(perm) {
+      return isActiveStaff() &&
+        perm in get(staffDocPath()).data.permissions &&
+        get(staffDocPath()).data.permissions[perm] == true;
+    }
+
+    // Subcon partner accounts (username + passcode login — no email verification required)
+    function subconDocPath() {
+      return /databases/$(database)/documents/subconAccounts/$(request.auth.uid);
+    }
+
+    function isActiveSubcon() {
+      return isSignedIn() &&
+        exists(subconDocPath()) &&
+        get(subconDocPath()).data.active == true;
+    }
+
+    function subconVehicleIds() {
+      return get(subconDocPath()).data.vehicleIds;
+    }
+
+    function isAssignedSubconVehicle(vehicleId) {
+      return isActiveSubcon() && vehicleId in subconVehicleIds();
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || (data[field] is int || data[field] is float);
+    }
+
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    function isValidAdminUser(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidVehicle(data, vehicleId) {
+      return data.keys().hasAll([
+          'id', 'name', 'plate', 'type', 'ownership', 'rate12', 'rate',
+          'condition', 'draft', 'onlineBooking', 'imei', 'traccarId',
+          'location', 'locationUpdated', 'notes', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'plate', 'year', 'color', 'type', 'ownership', 'seats',
+          'rate12', 'rate', 'rateNorthBicol', 'condition', 'maintenanceStart',
+          'maintenanceEnd', 'maintenanceNote', 'unavailableDates', 'draft',
+          'onlineBooking', 'sampleImage', 'photoDataUrl', 'imei', 'traccarId',
+          'location', 'locationUpdated', 'lat', 'lng', 'speedKph', 'notes',
+          'monthlyAmortization', 'loanBank', 'loanDueDay', 'loanStartMonth',
+          'loanEndMonth', 'monthlyGpsLoad', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == vehicleId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.plate is string && data.plate.size() <= 40 &&
+        isOptionalString(data, 'year', 10) &&
+        isOptionalString(data, 'color', 60) &&
+        data.type is string && data.type.size() >= 1 && data.type.size() <= 40 &&
+        data.ownership in ['owned', 'subcon'] &&
+        isOptionalString(data, 'seats', 20) &&
+        isNumber(data.rate12) && data.rate12 >= 0 && data.rate12 <= 1000000 &&
+        isNumber(data.rate) && data.rate >= 0 && data.rate <= 1000000 &&
+        isOptionalNumber(data, 'rateNorthBicol') &&
+        data.condition in ['Ready', 'Maintenance'] &&
+        isOptionalString(data, 'maintenanceStart', 32) &&
+        isOptionalString(data, 'maintenanceEnd', 32) &&
+        isOptionalString(data, 'maintenanceNote', 300) &&
+        (!('unavailableDates' in data) || (
+          data.unavailableDates is list &&
+          data.unavailableDates.size() <= 50 &&
+          (data.unavailableDates.size() == 0 || data.unavailableDates[0] is map)
+        )) &&
+        data.draft is bool &&
+        data.onlineBooking is bool &&
+        isOptionalString(data, 'sampleImage', 40) &&
+        isOptionalString(data, 'photoDataUrl', 600000) &&
+        data.imei is string && data.imei.size() <= 64 &&
+        data.traccarId is string && data.traccarId.size() <= 64 &&
+        data.location is string && data.location.size() <= 200 &&
+        data.locationUpdated is string && data.locationUpdated.size() <= 40 &&
+        isOptionalNumber(data, 'lat') &&
+        isOptionalNumber(data, 'lng') &&
+        isOptionalNumber(data, 'speedKph') &&
+        data.notes is string && data.notes.size() <= 1000 &&
+        (!('monthlyAmortization' in data) || (isNumber(data.monthlyAmortization) && data.monthlyAmortization >= 0 && data.monthlyAmortization <= 1000000)) &&
+        isOptionalString(data, 'loanBank', 100) &&
+        (!('loanDueDay' in data) || (isNumber(data.loanDueDay) && data.loanDueDay >= 1 && data.loanDueDay <= 31)) &&
+        isOptionalString(data, 'loanStartMonth', 10) &&
+        isOptionalString(data, 'loanEndMonth', 10) &&
+        (!('monthlyGpsLoad' in data) || (isNumber(data.monthlyGpsLoad) && data.monthlyGpsLoad >= 0 && data.monthlyGpsLoad <= 100000)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicVehicle(data, vehicleId) {
+      return data.keys().hasAll([
+          'id', 'name', 'plate', 'type', 'rate12', 'rate',
+          'condition', 'draft', 'onlineBooking', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'plate', 'year', 'color', 'type', 'seats',
+          'rate12', 'rate', 'rateNorthBicol', 'condition', 'maintenanceStart',
+          'maintenanceEnd', 'maintenanceNote', 'unavailableDates', 'draft',
+          'onlineBooking', 'sampleImage', 'photoDataUrl', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == vehicleId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.plate is string && data.plate.size() <= 40 &&
+        isOptionalString(data, 'year', 10) &&
+        isOptionalString(data, 'color', 60) &&
+        data.type is string && data.type.size() >= 1 && data.type.size() <= 40 &&
+        isOptionalString(data, 'seats', 20) &&
+        isNumber(data.rate12) && data.rate12 >= 0 && data.rate12 <= 1000000 &&
+        isNumber(data.rate) && data.rate >= 0 && data.rate <= 1000000 &&
+        isOptionalNumber(data, 'rateNorthBicol') &&
+        data.condition in ['Ready', 'Maintenance'] &&
+        isOptionalString(data, 'maintenanceStart', 32) &&
+        isOptionalString(data, 'maintenanceEnd', 32) &&
+        isOptionalString(data, 'maintenanceNote', 300) &&
+        (!('unavailableDates' in data) || (
+          data.unavailableDates is list &&
+          data.unavailableDates.size() <= 50 &&
+          (data.unavailableDates.size() == 0 || data.unavailableDates[0] is map)
+        )) &&
+        data.draft is bool &&
+        data.onlineBooking is bool &&
+        isOptionalString(data, 'sampleImage', 40) &&
+        isOptionalString(data, 'photoDataUrl', 600000) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBookingOptions(opts) {
+      return opts is map &&
+        opts.keys().hasAll(['drive', 'alternateDriver', 'destination']) &&
+        opts.keys().hasOnly(['drive', 'handoff', 'alternateDriver', 'destination', 'pinLabel', 'locationNote']) &&
+        opts.drive in ['self', 'driver'] &&
+        (!('handoff' in opts) || opts.handoff in ['pickup', 'delivery']) &&
+        opts.alternateDriver is bool &&
+        opts.destination in ['standard', 'bicol', 'north'] &&
+        isOptionalString(opts, 'pinLabel', 240) &&
+        isOptionalString(opts, 'locationNote', 300);
+    }
+
+    function isValidBooking(data, bookingId) {
+      return data.keys().hasAll([
+          'id', 'reference', 'vehicleId', 'customer', 'phone', 'address',
+          'start', 'end', 'status', 'options', 'baseRate', 'driverFee',
+          'deliveryFee', 'northLuzonFee', 'total', 'paid', 'verification',
+          'reservationFeePaid', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'reference', 'vehicleId', 'customer', 'phone', 'address',
+          'start', 'end', 'status', 'options', 'baseRate', 'driverFee',
+          'deliveryFee', 'northLuzonFee', 'priceOverride', 'driverFeeOverride',
+          'total', 'paid', 'verification', 'reservationFeePaid', 'receiptName',
+          'notes', 'agreement', 'bookingSource', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == bookingId &&
+        data.reference is string && data.reference.size() >= 1 && data.reference.size() <= 40 &&
+        isValidId(data.vehicleId) &&
+        data.customer is string && data.customer.size() >= 1 && data.customer.size() <= 160 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.address is string && data.address.size() <= 300 &&
+        data.start is string && data.start.size() >= 10 && data.start.size() <= 32 &&
+        data.end is string && data.end.size() >= 10 && data.end.size() <= 32 &&
+        data.end > data.start &&
+        data.status in ['Reserved', 'Active', 'Completed', 'Cancelled'] &&
+        isValidBookingOptions(data.options) &&
+        isNumber(data.baseRate) && data.baseRate >= 0 && data.baseRate <= 5000000 &&
+        isNumber(data.driverFee) && data.driverFee >= 0 && data.driverFee <= 5000000 &&
+        isNumber(data.deliveryFee) && data.deliveryFee >= 0 && data.deliveryFee <= 5000000 &&
+        isNumber(data.northLuzonFee) && data.northLuzonFee >= 0 && data.northLuzonFee <= 5000000 &&
+        isOptionalNumber(data, 'priceOverride') &&
+        (!('driverFeeOverride' in data) || (isNumber(data.driverFeeOverride) && data.driverFeeOverride >= 0 && data.driverFeeOverride <= 5000000)) &&
+        isNumber(data.total) && data.total >= 0 && data.total <= 5000000 &&
+        isNumber(data.paid) && data.paid >= 0 && data.paid <= 5000000 &&
+        data.verification in ['None', 'Pending', 'Verified', 'Rejected'] &&
+        data.reservationFeePaid is bool &&
+        isOptionalString(data, 'receiptName', 200) &&
+        data.notes is string && data.notes.size() <= 2000 &&
+        (!('agreement' in data) || data.agreement is map) &&
+        (!('bookingSource' in data) || data.bookingSource in ['rjey', 'online', 'subcon']) &&
+        isOptionalString(data, 'createdByUid', 128) &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAvailability(data, bookingId) {
+      return data.keys().hasAll(['id', 'vehicleId', 'start', 'end', 'status', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'vehicleId', 'start', 'end', 'status', 'reference', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == bookingId &&
+        isValidId(data.vehicleId) &&
+        data.start is string && data.start.size() >= 10 && data.start.size() <= 32 &&
+        data.end is string && data.end.size() >= 10 && data.end.size() <= 32 &&
+        data.end > data.start &&
+        data.status in ['Reserved', 'Active', 'Completed', 'Cancelled'] &&
+        isOptionalString(data, 'reference', 40) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStorefrontConfig(data) {
+      return data.keys().hasAll(['serviceFees', 'onlineBookingEnabled', 'paymentQr', 'heroBanner', 'updatedAt']) &&
+        data.keys().hasOnly(['serviceFees', 'onlineBookingEnabled', 'paymentQr', 'heroBanner', 'lastBookingSeqByYear', 'updatedAt']) &&
+        data.serviceFees is map &&
+        data.onlineBookingEnabled is bool &&
+        data.paymentQr is map &&
+        data.heroBanner is map &&
+        (!('lastBookingSeqByYear' in data) || data.lastBookingSeqByYear is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminConfig(data) {
+      return data.keys().hasAll(['categoryRates', 'traccar', 'accessControl', 'usingSampleData', 'seeded', 'updatedAt']) &&
+        data.keys().hasOnly(['categoryRates', 'traccar', 'accessControl', 'usingSampleData', 'seeded', 'appliedPatches', 'updatedAt']) &&
+        data.categoryRates is map &&
+        data.traccar is map &&
+        data.accessControl is map &&
+        data.usingSampleData is bool &&
+        data.seeded is bool &&
+        (!('appliedPatches' in data) || (
+          data.appliedPatches is list &&
+          data.appliedPatches.size() <= 20 &&
+          (data.appliedPatches.size() == 0 || data.appliedPatches[0] is string)
+        )) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data, expenseId) {
+      return data.keys().hasAll([
+          'id', 'vehicleId', 'category', 'date', 'amount', 'title', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'vehicleId', 'category', 'date', 'amount', 'title', 'vendor', 'odometerKm', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == expenseId &&
+        isValidId(data.vehicleId) &&
+        data.category in ['maintenance', 'gps_load', 'car_wash', 'registration_insurance', 'fuel_toll', 'other'] &&
+        data.date is string && data.date.size() >= 10 && data.date.size() <= 20 &&
+        isNumber(data.amount) && data.amount >= 0 && data.amount <= 5000000 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        isOptionalString(data, 'vendor', 120) &&
+        (!('odometerKm' in data) || (isNumber(data.odometerKm) && data.odometerKm >= 0 && data.odometerKm <= 5000000)) &&
+        data.notes is string && data.notes.size() <= 1000 &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSubconExpense(data, expenseId) {
+      return data.keys().hasAll([
+          'id', 'subconUid', 'vehicleId', 'category', 'date', 'amount', 'title', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'subconUid', 'vehicleId', 'category', 'date', 'amount', 'title', 'vendor', 'odometerKm', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == expenseId &&
+        isValidId(data.subconUid) &&
+        isValidId(data.vehicleId) &&
+        data.vehicleId != 'fleet' &&
+        data.category in ['maintenance', 'gps_load', 'car_wash', 'registration_insurance', 'fuel_toll', 'other'] &&
+        data.date is string && data.date.size() >= 10 && data.date.size() <= 20 &&
+        isNumber(data.amount) && data.amount >= 0 && data.amount <= 5000000 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        isOptionalString(data, 'vendor', 120) &&
+        (!('odometerKm' in data) || (isNumber(data.odometerKm) && data.odometerKm >= 0 && data.odometerKm <= 5000000)) &&
+        data.notes is string && data.notes.size() <= 1000 &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffAccount(data, uid) {
+      return data.keys().hasAll(['uid', 'username', 'name', 'active', 'permissions', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'name', 'active', 'permissions', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        data.username is string && data.username.size() >= 2 && data.username.size() <= 120 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.active is bool &&
+        data.permissions is map &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSubconAccount(data, uid) {
+      return data.keys().hasAll(['uid', 'username', 'name', 'vehicleIds', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'name', 'vehicleIds', 'active', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        data.username is string && data.username.size() >= 2 && data.username.size() <= 120 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.vehicleIds is list &&
+        data.vehicleIds.size() >= 1 &&
+        data.vehicleIds.size() <= 30 &&
+        data.vehicleIds[0] is string &&
+        data.active is bool &&
+        isOptionalString(data, 'notes', 500) &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBlockListEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id', 'fullName', 'reason', 'severity', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'fullName', 'aliases', 'phone', 'idNumber', 'address',
+          'reason', 'severity', 'incidentDate', 'sourceLabel', 'proofLinks',
+          'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == entryId &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 160 &&
+        isOptionalString(data, 'aliases', 200) &&
+        isOptionalString(data, 'phone', 40) &&
+        isOptionalString(data, 'idNumber', 80) &&
+        isOptionalString(data, 'address', 240) &&
+        data.reason in ['rent_tangay', 'rent_sangla', 'unpaid_rental', 'scam_fake_id', 'unit_damage', 'late_return', 'other'] &&
+        data.severity in ['high', 'medium'] &&
+        isOptionalString(data, 'incidentDate', 20) &&
+        isOptionalString(data, 'sourceLabel', 120) &&
+        (!('proofLinks' in data) || (
+          data.proofLinks is list &&
+          data.proofLinks.size() <= 10 &&
+          (data.proofLinks.size() == 0 || (data.proofLinks[0] is string && data.proofLinks[0].size() <= 600))
+        )) &&
+        data.notes is string && data.notes.size() <= 2000 &&
+        isOptionalString(data, 'createdBy', 120) &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    // 1. Admins allowlist
+    match /admins/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidAdminUser(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidAdminUser(incoming(), uid) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email']) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(uid) && isAdmin();
+    }
+
+    // 2. Private fleet records (admin full; active staff by permission; subcon assigned units + unavailableDates only)
+    match /vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId) && (
+        isAdmin() || isActiveStaff() || isAssignedSubconVehicle(vehicleId)
+      );
+      allow list: if isAdmin() || isActiveStaff() || (
+        isActiveSubcon() && resource.data.id in subconVehicleIds()
+      );
+      allow create: if isValidId(vehicleId) &&
+        isValidVehicle(incoming(), vehicleId) &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || staffHasPerm('fleetEdit')
+        );
+      allow update: if isValidId(vehicleId) &&
+        isValidVehicle(incoming(), vehicleId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          staffHasPerm('fleetEdit') || (
+            staffHasPerm('gpsTracking') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['location', 'locationUpdated', 'updatedAt'])
+          ) || (
+            isAssignedSubconVehicle(vehicleId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'plate', 'year', 'color', 'type', 'seats',
+              'rate12', 'rate', 'rateNorthBicol', 'unavailableDates',
+              'photoDataUrl', 'sampleImage', 'notes',
+              'monthlyAmortization', 'loanBank', 'loanDueDay',
+              'loanStartMonth', 'loanEndMonth', 'monthlyGpsLoad', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(vehicleId) && (isAdmin() || staffHasPerm('fleetEdit'));
+    }
+
+    // 3. Public storefront vehicles (PII-free & tracker-free projection)
+    match /publicVehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId) && (
+        (existing().draft == false && existing().onlineBooking == true) ||
+        isAdmin() ||
+        isActiveStaff() ||
+        isAssignedSubconVehicle(vehicleId)
+      );
+      allow list: if (resource.data.draft == false && resource.data.onlineBooking == true) ||
+        isAdmin() ||
+        isActiveStaff();
+      allow create: if isValidId(vehicleId) &&
+        isValidPublicVehicle(incoming(), vehicleId) &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || staffHasPerm('fleetEdit')
+        );
+      allow update: if isValidId(vehicleId) &&
+        isValidPublicVehicle(incoming(), vehicleId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          staffHasPerm('fleetEdit') || (
+            isAssignedSubconVehicle(vehicleId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'plate', 'year', 'color', 'type', 'seats',
+              'rate12', 'rate', 'rateNorthBicol', 'unavailableDates',
+              'photoDataUrl', 'sampleImage', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(vehicleId) && (isAdmin() || staffHasPerm('fleetEdit'));
+    }
+
+    // 4. Full bookings (admin full; staff by permission; subcon read-only on RJEY/Online & full CRUD on own Partner Direct bookings)
+    match /bookings/{bookingId} {
+      allow get: if isValidId(bookingId) && (
+        isAdmin() ||
+        isActiveStaff() ||
+        (isActiveSubcon() && existing().vehicleId in subconVehicleIds())
+      );
+      allow list: if isAdmin() ||
+        isActiveStaff() ||
+        (isActiveSubcon() && resource.data.vehicleId in subconVehicleIds());
+      allow create: if isValidId(bookingId) &&
+        isValidBooking(incoming(), bookingId) &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            staffHasPerm('bookingsCreateEdit') &&
+            incoming().status != 'Cancelled' &&
+            existsAfter(/databases/$(database)/documents/availability/$(bookingId))
+          ) || (
+            isActiveSubcon() &&
+            incoming().vehicleId in subconVehicleIds() &&
+            incoming().bookingSource == 'subcon' &&
+            incoming().createdByUid == request.auth.uid &&
+            incoming().status != 'Cancelled' &&
+            existsAfter(/databases/$(database)/documents/availability/$(bookingId))
+          ) || (
+            (!('bookingSource' in incoming()) || incoming().bookingSource == 'online') &&
+            !('createdByUid' in incoming()) &&
+            incoming().status == 'Reserved' &&
+            incoming().verification == 'Pending' &&
+            incoming().paid <= 5000 &&
+            (!exists(/databases/$(database)/documents/publicConfig/storefront) ||
+              get(/databases/$(database)/documents/publicConfig/storefront).data.onlineBookingEnabled == true) &&
+            exists(/databases/$(database)/documents/publicVehicles/$(incoming().vehicleId)) &&
+            get(/databases/$(database)/documents/publicVehicles/$(incoming().vehicleId)).data.draft == false &&
+            get(/databases/$(database)/documents/publicVehicles/$(incoming().vehicleId)).data.onlineBooking == true &&
+            existsAfter(/databases/$(database)/documents/availability/$(bookingId))
+          )
+        );
+      allow update: if isValidId(bookingId) &&
+        isValidBooking(incoming(), bookingId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          staffHasPerm('bookingsCancelDelete') || (
+            staffHasPerm('bookingsCreateEdit') &&
+            (incoming().status != 'Cancelled' || existing().status == 'Cancelled')
+          ) || (
+            isActiveSubcon() &&
+            existing().vehicleId in subconVehicleIds() &&
+            incoming().vehicleId in subconVehicleIds() &&
+            'bookingSource' in existing() &&
+            existing().bookingSource == 'subcon' &&
+            incoming().bookingSource == 'subcon' &&
+            (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid)
+          )
+        );
+      allow delete: if isValidId(bookingId) && (
+        isAdmin() ||
+        staffHasPerm('bookingsCancelDelete') || (
+          isActiveSubcon() &&
+          existing().vehicleId in subconVehicleIds() &&
+          'bookingSource' in existing() &&
+          existing().bookingSource == 'subcon'
+        )
+      );
+    }
+
+    // 5. Public availability slots (ZERO PII — schedule windows only)
+    match /availability/{bookingId} {
+      allow get: if isValidId(bookingId) && (
+        existing().status in ['Reserved', 'Active'] ||
+        isAdmin() ||
+        isActiveStaff() ||
+        (isActiveSubcon() && existing().vehicleId in subconVehicleIds())
+      );
+      allow list: if resource.data.status in ['Reserved', 'Active'] ||
+        isAdmin() ||
+        isActiveStaff();
+      allow create: if isValidId(bookingId) &&
+        isValidAvailability(incoming(), bookingId) &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            staffHasPerm('bookingsCreateEdit') &&
+            existsAfter(/databases/$(database)/documents/bookings/$(bookingId)) &&
+            getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.vehicleId == incoming().vehicleId &&
+            getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.start == incoming().start &&
+            getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.end == incoming().end
+          ) || (
+            isActiveSubcon() &&
+            incoming().vehicleId in subconVehicleIds() &&
+            existsAfter(/databases/$(database)/documents/bookings/$(bookingId)) &&
+            getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.bookingSource == 'subcon' &&
+            getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.vehicleId == incoming().vehicleId &&
+            getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.start == incoming().start &&
+            getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.end == incoming().end
+          ) || (
+            incoming().status == 'Reserved' &&
+            exists(/databases/$(database)/documents/publicVehicles/$(incoming().vehicleId)) &&
+            existsAfter(/databases/$(database)/documents/bookings/$(bookingId)) &&
+            getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.vehicleId == incoming().vehicleId &&
+            getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.start == incoming().start &&
+            getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.end == incoming().end
+          )
+        );
+      allow update: if isValidId(bookingId) &&
+        isValidAvailability(incoming(), bookingId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          staffHasPerm('bookingsCreateEdit') ||
+          staffHasPerm('bookingsCancelDelete') || (
+            isActiveSubcon() &&
+            existing().vehicleId in subconVehicleIds() &&
+            incoming().vehicleId in subconVehicleIds() &&
+            exists(/databases/$(database)/documents/bookings/$(bookingId)) &&
+            'bookingSource' in get(/databases/$(database)/documents/bookings/$(bookingId)).data &&
+            get(/databases/$(database)/documents/bookings/$(bookingId)).data.bookingSource == 'subcon'
+          )
+        );
+      allow delete: if isValidId(bookingId) && (
+        isAdmin() ||
+        staffHasPerm('bookingsCancelDelete') || (
+          isActiveSubcon() &&
+          existing().vehicleId in subconVehicleIds() &&
+          exists(/databases/$(database)/documents/bookings/$(bookingId)) &&
+          'bookingSource' in get(/databases/$(database)/documents/bookings/$(bookingId)).data &&
+          get(/databases/$(database)/documents/bookings/$(bookingId)).data.bookingSource == 'subcon'
+        )
+      );
+    }
+
+    // 6. Public storefront settings (single document: storefront)
+    match /publicConfig/{configId} {
+      allow get: if configId == 'storefront';
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        configId == 'storefront' &&
+        isValidStorefrontConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        configId == 'storefront' &&
+        isValidStorefrontConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && configId == 'storefront' && isAdmin();
+    }
+
+    // 7. Private admin workspace settings (single document: workspace — strictly Admin only)
+    match /adminConfig/{configId} {
+      allow get: if isVerifiedUser() && configId == 'workspace' && isAdmin();
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        configId == 'workspace' &&
+        isValidAdminConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        configId == 'workspace' &&
+        isValidAdminConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && configId == 'workspace' && isAdmin();
+    }
+
+    // 8. Private vehicle expenses (admin + staff with expenses/overview only — strictly denied to subcon)
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && (
+        isAdmin() || staffHasPerm('expenses') || staffHasPerm('overview')
+      );
+      allow list: if isAdmin() || staffHasPerm('expenses') || staffHasPerm('overview');
+      allow create: if isValidId(expenseId) &&
+        isValidExpense(incoming(), expenseId) &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || staffHasPerm('expenses')
+        );
+      allow update: if isValidId(expenseId) &&
+        isValidExpense(incoming(), expenseId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || staffHasPerm('expenses')
+        );
+      allow delete: if isValidId(expenseId) && (
+        isAdmin() || staffHasPerm('expenses')
+      );
+    }
+
+    // 9. Employee cloud login accounts (admin manages all; signed-in employee reads own profile only)
+    match /staffAccounts/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (
+        isAdmin() || request.auth.uid == uid
+      );
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidStaffAccount(incoming(), uid) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidStaffAccount(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().username == existing().username &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(uid) && isAdmin();
+    }
+
+    // 10. Subcon partner cloud login accounts (admin manages all; signed-in partner reads own profile only)
+    match /subconAccounts/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (
+        isAdmin() || request.auth.uid == uid
+      );
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidSubconAccount(incoming(), uid) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidSubconAccount(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().username == existing().username &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(uid) && isAdmin();
+    }
+
+    // 11. Private subcon partner expenses (strictly isolated per subconUid & assigned vehicleId)
+    match /subconExpenses/{expenseId} {
+      allow get: if isValidId(expenseId) &&
+        isActiveSubcon() &&
+        existing().subconUid == request.auth.uid;
+      allow list: if isActiveSubcon() &&
+        resource.data.subconUid == request.auth.uid;
+      allow create: if isValidId(expenseId) &&
+        isActiveSubcon() &&
+        isValidSubconExpense(incoming(), expenseId) &&
+        incoming().subconUid == request.auth.uid &&
+        incoming().vehicleId in subconVehicleIds() &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(expenseId) &&
+        isActiveSubcon() &&
+        isValidSubconExpense(incoming(), expenseId) &&
+        existing().subconUid == request.auth.uid &&
+        incoming().subconUid == existing().subconUid &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().vehicleId in subconVehicleIds() &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(expenseId) &&
+        isActiveSubcon() &&
+        existing().subconUid == request.auth.uid;
+    }
+
+    // 12. Private Renter Block List / Watchlist (strictly Admin & active Staff — never public)
+    match /blockList/{entryId} {
+      allow get: if isValidId(entryId) && (isAdmin() || isActiveStaff());
+      allow list: if isAdmin() || isActiveStaff();
+      allow create: if isValidId(entryId) &&
+        isValidBlockListEntry(incoming(), entryId) &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          staffHasPerm('bookingsCreateEdit') ||
+          staffHasPerm('bookingsCancelDelete')
+        );
+      allow update: if isValidId(entryId) &&
+        isValidBlockListEntry(incoming(), entryId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          staffHasPerm('bookingsCreateEdit') ||
+          staffHasPerm('bookingsCancelDelete')
+        );
+      allow delete: if isValidId(entryId) && (
+        isAdmin() || staffHasPerm('bookingsCancelDelete')
+      );
+    }
+  }
+}

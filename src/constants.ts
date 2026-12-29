@@ -3,6 +3,7 @@ import type {
   AgreementTerm,
   Booking,
   CategoryRatesMap,
+  ExpenseCategory,
   HeroBannerConfig,
   HeroBannerFont,
   PaymentPeriod,
@@ -132,8 +133,8 @@ export function normalizeHeroBanner(
 
 export const SAMPLE_IMAGE_PATHS: Record<SampleImageKey, { src: string; label: string }> = {
   veloz: {
-    src: '/src/assets/images/unified_veloz_white_1797983896319.jpg',
-    label: 'Toyota Veloz',
+    src: '/src/assets/images/veloz_v_white_1798006660807.jpg',
+    label: 'Toyota Veloz V (White)',
   },
   xpander: {
     src: '/src/assets/images/unified_xpander_glx_gray_1797983896334.jpg',
@@ -160,8 +161,8 @@ export const SAMPLE_IMAGE_PATHS: Record<SampleImageKey, { src: string; label: st
     label: 'Honda City',
   },
   'veloz-black': {
-    src: '/src/assets/images/unified_veloz_black_1797983897986.jpg',
-    label: 'Veloz Black',
+    src: '/src/assets/images/veloz_v_black_1798006663886.jpg',
+    label: 'Toyota Veloz V (Black)',
   },
   sonet: {
     src: '/src/assets/images/unified_kia_sonet_white_1797983896986.jpg',
@@ -216,6 +217,69 @@ export const PAYMENT_PERIOD_OPTIONS: Array<[PaymentPeriod, string]> = [
   ['date', 'Specific date'],
   ['range', 'Date range'],
 ];
+
+export const ANALYTICS_PERIOD_OPTIONS: Array<[PaymentPeriod, string]> = [
+  ['today', 'Today'],
+  ['week', 'This Week'],
+  ['month', 'By Month'],
+  ['year', 'By Year'],
+  ['date', 'Specific Date'],
+  ['range', 'Custom Range'],
+  ['all', 'All Time'],
+];
+
+export const EXPENSE_CATEGORY_OPTIONS: Array<{
+  key: ExpenseCategory;
+  label: string;
+  shortLabel: string;
+  placeholder: string;
+}> = [
+  {
+    key: 'maintenance',
+    label: 'Maintenance & Repair',
+    shortLabel: 'Maintenance',
+    placeholder: 'e.g. 10k PMS, synthetic oil change, brake pads, tires',
+  },
+  {
+    key: 'gps_load',
+    label: 'GPS Tracker Data Load',
+    shortLabel: 'GPS Load',
+    placeholder: 'e.g. Smart / Globe SIM data load for GPS tracker',
+  },
+  {
+    key: 'car_wash',
+    label: 'Car Wash & Detailing',
+    shortLabel: 'Car Wash',
+    placeholder: 'e.g. Full wash, interior vacuum, bac-to-zero',
+  },
+  {
+    key: 'registration_insurance',
+    label: 'Registration & Insurance',
+    shortLabel: 'Reg & Insurance',
+    placeholder: 'e.g. LTO renewal, comprehensive insurance, CTPL',
+  },
+  {
+    key: 'fuel_toll',
+    label: 'Fuel / RFID Toll',
+    shortLabel: 'Fuel & Toll',
+    placeholder: 'e.g. Garage transfer gas, Autosweep / Easytrip top-up',
+  },
+  {
+    key: 'other',
+    label: 'Other Owned Expense',
+    shortLabel: 'Other',
+    placeholder: 'e.g. Dashcam, tint, accessories, parking fee',
+  },
+];
+
+export const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {
+  maintenance: 'Maintenance & Repair',
+  gps_load: 'GPS Data Load',
+  car_wash: 'Car Wash & Detailing',
+  registration_insurance: 'Registration & Insurance',
+  fuel_toll: 'Fuel / RFID Toll',
+  other: 'Other Expense',
+};
 
 export const DEFAULT_AGREEMENT_OWNER: AgreementOwner = {
   name: 'ODRANOEL S. CADIENTE',
@@ -561,6 +625,7 @@ export function createSampleWorkspace(): WorkspaceState {
   return {
     vehicles,
     bookings,
+    expenses: [],
     categoryRates: { ...DEFAULT_CATEGORY_RATES },
     serviceFees: { ...DEFAULT_SERVICE_FEES },
     onlineBookingEnabled: true,
@@ -579,6 +644,7 @@ export function createEmptyWorkspace(): WorkspaceState {
   return {
     vehicles: [],
     bookings: [],
+    expenses: [],
     categoryRates: { ...DEFAULT_CATEGORY_RATES },
     serviceFees: { ...DEFAULT_SERVICE_FEES },
     onlineBookingEnabled: true,

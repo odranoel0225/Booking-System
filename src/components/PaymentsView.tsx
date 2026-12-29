@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { CalendarDays, Download, Pencil } from 'lucide-react';
+import { isSubconDirectBooking } from '../analyticsUtils';
 import { PAYMENT_PERIOD_OPTIONS } from '../constants';
 import type { Booking, PaymentPeriod, Vehicle } from '../types';
 import {
@@ -39,10 +40,19 @@ export function PaymentsView({
     [vehicles]
   );
 
+  const excludedDirectCount = useMemo(
+    () =>
+      bookings.filter(
+        (b) => b.status !== 'Cancelled' && isSubconDirectBooking(b)
+      ).length,
+    [bookings]
+  );
+
   const nonCancelledInPeriod = useMemo(
     () =>
       bookings.filter((b) => {
         if (b.status === 'Cancelled') return false;
+        if (isSubconDirectBooking(b)) return false;
         if (vehicleFilter !== 'all' && b.vehicleId !== vehicleFilter) return false;
         return matchesPaymentPeriod(b, period, customDate, rangeFrom, rangeTo);
       }),
@@ -145,6 +155,13 @@ export function PaymentsView({
             </h2>
             <p className="mt-1 text-[13px] text-[#667085]">
               Philippine time (PHT) · Payments are grouped by booking pickup date.
+              {excludedDirectCount > 0 && (
+                <>
+                  {' '}
+                  Partner Direct subcon bookings ({excludedDirectCount}) are excluded
+                  (0% RJEY commission).
+                </>
+              )}
             </p>
           </div>
           <span className="text-sm font-semibold text-[#c3430c]">{periodLabel}</span>

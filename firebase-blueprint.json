@@ -1,0 +1,540 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized workspace administrator allowed to manage fleet, bookings, payments, and storefront settings.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "name", "role", "createdAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Private admin fleet record including GPS tracker identifiers, ownership, and operational notes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "plate": { "type": "string", "maxLength": 40 },
+        "year": { "type": "string", "maxLength": 10 },
+        "color": { "type": "string", "maxLength": 60 },
+        "type": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "ownership": { "type": "string", "enum": ["owned", "subcon"] },
+        "seats": { "type": "string", "maxLength": 20 },
+        "rate12": { "type": "number" },
+        "rate": { "type": "number" },
+        "rateNorthBicol": { "type": "number" },
+        "condition": { "type": "string", "enum": ["Ready", "Maintenance"] },
+        "maintenanceStart": { "type": "string", "maxLength": 32 },
+        "maintenanceEnd": { "type": "string", "maxLength": 32 },
+        "maintenanceNote": { "type": "string", "maxLength": 300 },
+        "unavailableDates": { "type": "array" },
+        "draft": { "type": "boolean" },
+        "onlineBooking": { "type": "boolean" },
+        "sampleImage": { "type": "string", "maxLength": 40 },
+        "photoDataUrl": { "type": "string", "maxLength": 600000 },
+        "imei": { "type": "string", "maxLength": 64 },
+        "traccarId": { "type": "string", "maxLength": 64 },
+        "location": { "type": "string", "maxLength": 200 },
+        "locationUpdated": { "type": "string", "maxLength": 40 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "speedKph": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "monthlyAmortization": { "type": "number" },
+        "loanBank": { "type": "string", "maxLength": 100 },
+        "loanDueDay": { "type": "number" },
+        "loanStartMonth": { "type": "string", "maxLength": 10 },
+        "loanEndMonth": { "type": "string", "maxLength": 10 },
+        "monthlyGpsLoad": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "plate",
+        "type",
+        "ownership",
+        "rate12",
+        "rate",
+        "condition",
+        "draft",
+        "onlineBooking",
+        "imei",
+        "traccarId",
+        "location",
+        "locationUpdated",
+        "notes",
+        "updatedAt"
+      ]
+    },
+    "PublicVehicle": {
+      "title": "PublicVehicle",
+      "description": "Public storefront projection of a vehicle without GPS tracker IDs, coordinates, ownership, or private operational notes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "plate": { "type": "string", "maxLength": 40 },
+        "year": { "type": "string", "maxLength": 10 },
+        "color": { "type": "string", "maxLength": 60 },
+        "type": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "seats": { "type": "string", "maxLength": 20 },
+        "rate12": { "type": "number" },
+        "rate": { "type": "number" },
+        "rateNorthBicol": { "type": "number" },
+        "condition": { "type": "string", "enum": ["Ready", "Maintenance"] },
+        "maintenanceStart": { "type": "string", "maxLength": 32 },
+        "maintenanceEnd": { "type": "string", "maxLength": 32 },
+        "maintenanceNote": { "type": "string", "maxLength": 300 },
+        "unavailableDates": { "type": "array" },
+        "draft": { "type": "boolean" },
+        "onlineBooking": { "type": "boolean" },
+        "sampleImage": { "type": "string", "maxLength": 40 },
+        "photoDataUrl": { "type": "string", "maxLength": 600000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "plate",
+        "type",
+        "rate12",
+        "rate",
+        "condition",
+        "draft",
+        "onlineBooking",
+        "updatedAt"
+      ]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Full rental reservation record containing customer PII and vehicle use agreement. Readable and editable only by admins; customers may create new Pending reservations.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reference": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "vehicleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customer": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 300 },
+        "start": { "type": "string", "minLength": 10, "maxLength": 32 },
+        "end": { "type": "string", "minLength": 10, "maxLength": 32 },
+        "status": {
+          "type": "string",
+          "enum": ["Reserved", "Active", "Completed", "Cancelled"]
+        },
+        "options": { "type": "object" },
+        "baseRate": { "type": "number" },
+        "driverFee": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "northLuzonFee": { "type": "number" },
+        "priceOverride": { "type": "number" },
+        "driverFeeOverride": { "type": "number" },
+        "total": { "type": "number" },
+        "paid": { "type": "number" },
+        "verification": {
+          "type": "string",
+          "enum": ["None", "Pending", "Verified", "Rejected"]
+        },
+        "reservationFeePaid": { "type": "boolean" },
+        "receiptName": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "agreement": { "type": "object" },
+        "bookingSource": {
+          "type": "string",
+          "enum": ["rjey", "online", "subcon"]
+        },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "reference",
+        "vehicleId",
+        "customer",
+        "phone",
+        "address",
+        "start",
+        "end",
+        "status",
+        "options",
+        "baseRate",
+        "driverFee",
+        "deliveryFee",
+        "northLuzonFee",
+        "total",
+        "paid",
+        "verification",
+        "reservationFeePaid",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AvailabilitySlot": {
+      "title": "AvailabilitySlot",
+      "description": "PII-free booking schedule projection used by the public booking site to prevent double bookings.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "start": { "type": "string", "minLength": 10, "maxLength": 32 },
+        "end": { "type": "string", "minLength": 10, "maxLength": 32 },
+        "status": {
+          "type": "string",
+          "enum": ["Reserved", "Active", "Completed", "Cancelled"]
+        },
+        "reference": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "vehicleId", "start", "end", "status", "updatedAt"]
+    },
+    "StorefrontConfig": {
+      "title": "StorefrontConfig",
+      "description": "Public storefront configuration including hero banner, service fees, online booking toggle, and payment QR.",
+      "type": "object",
+      "properties": {
+        "serviceFees": { "type": "object" },
+        "onlineBookingEnabled": { "type": "boolean" },
+        "paymentQr": { "type": "object" },
+        "heroBanner": { "type": "object" },
+        "lastBookingSeqByYear": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "serviceFees",
+        "onlineBookingEnabled",
+        "paymentQr",
+        "heroBanner",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceAdminConfig": {
+      "title": "WorkspaceAdminConfig",
+      "description": "Private admin-only workspace configuration including category rates, Traccar GPS settings, and local operator roles.",
+      "type": "object",
+      "properties": {
+        "categoryRates": { "type": "object" },
+        "traccar": { "type": "object" },
+        "accessControl": { "type": "object" },
+        "usingSampleData": { "type": "boolean" },
+        "seeded": { "type": "boolean" },
+        "appliedPatches": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "categoryRates",
+        "traccar",
+        "accessControl",
+        "usingSampleData",
+        "seeded",
+        "updatedAt"
+      ]
+    },
+    "VehicleExpense": {
+      "title": "VehicleExpense",
+      "description": "Private admin expense entry for owned vehicles including maintenance, repairs, GPS data load, car wash, and registration/insurance.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["maintenance", "gps_load", "car_wash", "registration_insurance", "fuel_toll", "other"]
+        },
+        "date": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "amount": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "vendor": { "type": "string", "maxLength": 120 },
+        "odometerKm": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "vehicleId",
+        "category",
+        "date",
+        "amount",
+        "title",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffAccount": {
+      "title": "StaffAccount",
+      "description": "Authorized employee account authenticated by username and password (no email verification required) with granular role permissions.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "permissions": { "type": "object" },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "username",
+        "name",
+        "active",
+        "permissions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SubconAccount": {
+      "title": "SubconAccount",
+      "description": "Authorized subcon partner account authenticated by username and password (no email verification required) with scoped access strictly to their assigned vehicle IDs.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "vehicleIds": { "type": "array" },
+        "active": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "username",
+        "name",
+        "vehicleIds",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SubconExpense": {
+      "title": "SubconExpense",
+      "description": "Private operating expense logged by a subcon partner for one of their assigned vehicles, isolated from RJEY owned-fleet accounting.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subconUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["maintenance", "gps_load", "car_wash", "registration_insurance", "fuel_toll", "other"]
+        },
+        "date": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "amount": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "vendor": { "type": "string", "maxLength": 120 },
+        "odometerKm": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "subconUid",
+        "vehicleId",
+        "category",
+        "date",
+        "amount",
+        "title",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BlockListEntry": {
+      "title": "BlockListEntry",
+      "description": "Private admin/staff renter watchlist entry storing bad-record details and reference links (such as Facebook warning posts) to screen against rent-tangay, rent-sangla, and rental scams.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "aliases": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "idNumber": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 240 },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "rent_tangay",
+            "rent_sangla",
+            "unpaid_rental",
+            "scam_fake_id",
+            "unit_damage",
+            "late_return",
+            "other"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["high", "medium"]
+        },
+        "incidentDate": { "type": "string", "maxLength": 20 },
+        "sourceLabel": { "type": "string", "maxLength": 120 },
+        "proofLinks": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "fullName",
+        "reason",
+        "severity",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin accounts."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Full private fleet inventory managed by admins."
+    },
+    "/publicVehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/PublicVehicle" },
+      "description": "Publicly readable fleet listings without private GPS/ownership/loan fields."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Full customer bookings with PII, admin-read only and public create with atomic availability slot."
+    },
+    "/availability/{bookingId}": {
+      "schema": { "$ref": "#/entities/AvailabilitySlot" },
+      "description": "Non-PII booking time ranges readable publicly to prevent double bookings."
+    },
+    "/publicConfig/{configId}": {
+      "schema": { "$ref": "#/entities/StorefrontConfig" },
+      "description": "Public storefront settings document (storefront)."
+    },
+    "/adminConfig/{configId}": {
+      "schema": { "$ref": "#/entities/WorkspaceAdminConfig" },
+      "description": "Private admin workspace settings document (workspace)."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/VehicleExpense" },
+      "description": "Private admin-only owned vehicle maintenance, GPS data load, and operating expenses."
+    },
+    "/staffAccounts/{uid}": {
+      "schema": { "$ref": "#/entities/StaffAccount" },
+      "description": "Employee cloud login accounts keyed by Firebase Auth UID with custom permissions."
+    },
+    "/subconAccounts/{uid}": {
+      "schema": { "$ref": "#/entities/SubconAccount" },
+      "description": "Subcon partner cloud login accounts keyed by Firebase Auth UID defining assigned vehicle IDs."
+    },
+    "/subconExpenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/SubconExpense" },
+      "description": "Private subcon partner expenses scoped strictly by subconUid and assigned vehicleId."
+    },
+    "/blockList/{entryId}": {
+      "schema": { "$ref": "#/entities/BlockListEntry" },
+      "description": "Private admin and active-staff renter watchlist for screening against rent-tangay, rent-sangla, unpaid rentals, and scams."
+    }
+  }
+}

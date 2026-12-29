@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   CarFront,
+  CloudUpload,
   Download,
   ExternalLink,
   MapPin,
@@ -11,7 +12,6 @@ import {
 import {
   BUSINESS_MAPS_URL,
   BUSINESS_PROFILE,
-  DRIVER_FEE_PER_DAY,
   NORTH_LUZON_SURCHARGE_PER_DAY,
   VEHICLE_CATEGORIES,
 } from '../constants';
@@ -22,6 +22,9 @@ import type {
   NavTab,
   PaymentQrConfig,
   ServiceFees,
+  StaffAccount,
+  SubconAccount,
+  Vehicle,
 } from '../types';
 import { getNorthBicolRate } from '../utils';
 import { BannerSettingsSection } from './BannerSettingsSection';
@@ -29,12 +32,16 @@ import { StatusBadge } from './StatusBadge';
 import { UserPermissionsSection } from './UserPermissionsSection';
 
 interface SettingsViewProps {
+  vehicles: Vehicle[];
   categoryRates: CategoryRatesMap;
   serviceFees: ServiceFees;
   onlineBookingEnabled: boolean;
   paymentQr: PaymentQrConfig;
   heroBanner: HeroBannerConfig;
   accessControl: AccessControlState;
+  staffAccounts: StaffAccount[];
+  subconAccounts: SubconAccount[];
+  adminLoginHref: string;
   usingSampleData: boolean;
   onSaveCategoryRates: (rates: CategoryRatesMap) => void;
   onSaveServiceFees: (fees: ServiceFees) => void;
@@ -42,22 +49,34 @@ interface SettingsViewProps {
   onUpdatePaymentQr: (qr: PaymentQrConfig) => void;
   onSaveHeroBanner: (banner: HeroBannerConfig) => void;
   onUpdateAccessControl: (next: AccessControlState) => void;
+  onSaveStaffAccount: (account: StaffAccount) => Promise<void>;
+  onDeleteStaffAccount: (uid: string) => Promise<void>;
+  onSaveSubconAccount: (account: SubconAccount) => Promise<void>;
+  onDeleteSubconAccount: (uid: string) => Promise<void>;
   onRequestSwitchUser: (userId?: string) => void;
   onLoadSampleData: () => void;
   onClearWorkspace: () => void;
   onExportBackup: () => void;
-  onOpenBookingSite: () => void;
+  onImportBackup: (file: File) => Promise<void>;
+  localBackupSummary?: { vehicleCount: number; bookingCount: number } | null;
+  onUploadLocalBackupToCloud?: () => Promise<void>;
+  cloudBusy?: boolean;
+  bookingSiteHref: string;
   onNavigate: (tab: NavTab) => void;
   onToast: (message: string) => void;
 }
 
 export function SettingsView({
+  vehicles,
   categoryRates,
   serviceFees,
   onlineBookingEnabled,
   paymentQr,
   heroBanner,
   accessControl,
+  staffAccounts,
+  subconAccounts,
+  adminLoginHref,
   usingSampleData,
   onSaveCategoryRates,
   onSaveServiceFees,
@@ -65,11 +84,19 @@ export function SettingsView({
   onUpdatePaymentQr,
   onSaveHeroBanner,
   onUpdateAccessControl,
+  onSaveStaffAccount,
+  onDeleteStaffAccount,
+  onSaveSubconAccount,
+  onDeleteSubconAccount,
   onRequestSwitchUser,
   onLoadSampleData,
   onClearWorkspace,
   onExportBackup,
-  onOpenBookingSite,
+  onImportBackup,
+  localBackupSummary,
+  onUploadLocalBackupToCloud,
+  cloudBusy = false,
+  bookingSiteHref,
   onNavigate,
   onToast,
 }: SettingsViewProps) {
@@ -92,6 +119,7 @@ export function SettingsView({
     Record<string, { rate12: string; rate: string; rateNorthBicol: string }>
   >(buildRateDraft);
   const [rateError, setRateError] = useState('');
+  const [driverDraft, setDriverDraft] = useState(String(serviceFees.driver));
   const [deliveryDraft, setDeliveryDraft] = useState(String(serviceFees.delivery));
   const [feeError, setFeeError] = useState('');
   const [qrError, setQrError] = useState('');
@@ -100,6 +128,10 @@ export function SettingsView({
   useEffect(() => {
     setRateDraft(buildRateDraft());
   }, [categoryRates]);
+
+  useEffect(() => {
+    setDriverDraft(String(serviceFees.driver));
+  }, [serviceFees.driver]);
 
   useEffect(() => {
     setDeliveryDraft(String(serviceFees.delivery));
@@ -137,13 +169,18 @@ export function SettingsView({
   const handleFeesSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFeeError('');
+    const driver = Number(driverDraft);
     const delivery = Number(deliveryDraft);
-    if (!Number.isFinite(delivery) || delivery < 0) {
-      setFeeError('Enter a valid non-negative delivery fee.');
+    if (!Number.isFinite(driver) || driver < 0 || driver > 500000) {
+      setFeeError('Enter a valid non-negative default driver fee (up to ₱500,000).');
+      return;
+    }
+    if (!Number.isFinite(delivery) || delivery < 0 || delivery > 500000) {
+      setFeeError('Enter a valid non-negative delivery fee (up to ₱500,000).');
       return;
     }
     onSaveServiceFees({
-      driver: DRIVER_FEE_PER_DAY,
+      driver,
       delivery,
       northLuzon: NORTH_LUZON_SURCHARGE_PER_DAY,
     });
@@ -188,8 +225,16 @@ export function SettingsView({
 
       {/* User Permissions */}
       <UserPermissionsSection
+        vehicles={vehicles}
         accessControl={accessControl}
+        staffAccounts={staffAccounts}
+        subconAccounts={subconAccounts}
+        adminLoginHref={adminLoginHref}
         onUpdateAccessControl={onUpdateAccessControl}
+        onSaveStaffAccount={onSaveStaffAccount}
+        onDeleteStaffAccount={onDeleteStaffAccount}
+        onSaveSubconAccount={onSaveSubconAccount}
+        onDeleteSubconAccount={onDeleteSubconAccount}
         onRequestSwitchUser={onRequestSwitchUser}
         onToast={onToast}
       />
@@ -392,9 +437,9 @@ export function SettingsView({
             Rental service fees
           </h2>
           <p className="mt-1 text-[13px] text-[#667085]">
-            Driver fee is ₱2,000 per started 24-hour period for South Luzon, Bicol Region,
-            and North Luzon trips. Delivery is charged once per booking. Existing bookings
-            keep their original fees.
+            Default driver fee applies per started 24-hour period for South Luzon, Bicol Region,
+            and North Luzon trips (and can be overridden per booking). Delivery is charged once
+            per booking. Existing bookings keep their original fees.
           </p>
         </div>
         <form onSubmit={handleFeesSubmit} className="space-y-4">
@@ -403,9 +448,13 @@ export function SettingsView({
               With driver fee (₱ / day)
               <input
                 type="number"
-                readOnly
-                value={DRIVER_FEE_PER_DAY}
-                className="tabular-nums mt-1.5 min-h-[42px] w-full rounded-lg border border-[#d8dde5] bg-[#f8fafc] px-3 text-sm text-[#475467]"
+                min={0}
+                max={500000}
+                step="0.01"
+                required
+                value={driverDraft}
+                onChange={(e) => setDriverDraft(e.target.value)}
+                className="tabular-nums mt-1.5 min-h-[42px] w-full rounded-lg border border-[#d8dde5] bg-white px-3 text-sm text-[#262321]"
               />
             </label>
             <label className="block text-xs font-semibold text-[#344054]">
@@ -413,7 +462,7 @@ export function SettingsView({
               <input
                 type="number"
                 min={0}
-                max={1000000}
+                max={500000}
                 step="0.01"
                 required
                 value={deliveryDraft}
@@ -528,14 +577,15 @@ export function SettingsView({
                 Bookings for payment and document verification.
               </small>
             </div>
-            <button
-              type="button"
-              onClick={onOpenBookingSite}
+            <a
+              href={bookingSiteHref}
+              target="_blank"
+              rel="noopener noreferrer"
               className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#c3430c] px-3.5 text-[13px] font-semibold text-white hover:bg-[#a93411]"
             >
               Open booking site
               <ExternalLink size={14} aria-hidden="true" />
-            </button>
+            </a>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div>
@@ -599,26 +649,58 @@ export function SettingsView({
       <section className="overflow-hidden rounded-[13px] border border-[#e9e1da] bg-white">
         <div className="px-5 pt-5 pb-4">
           <h2 className="text-lg font-bold tracking-[-0.02em] text-[#262321]">
-            Workspace
+            Cloud workspace &amp; backups
           </h2>
           <p className="mt-1 text-[13px] text-[#667085]">
-            Records are saved in this browser’s local storage.{' '}
-            {usingSampleData ? 'Currently showing sample fleet records.' : 'Using custom workspace data.'}
+            Records are synced live in your shared Firebase cloud database and reflected
+            immediately on your published booking site.{' '}
+            {usingSampleData ? 'Currently showing sample fleet records.' : 'Using live fleet data.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 border-t border-[#e9e1da] px-5 py-4">
           <button
             type="button"
+            disabled={cloudBusy}
             onClick={onExportBackup}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#d9dde5] bg-white px-3.5 text-sm font-semibold text-[#344054] hover:bg-[#f7f8fa]"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#d9dde5] bg-white px-3.5 text-sm font-semibold text-[#344054] hover:bg-[#f7f8fa] disabled:opacity-60"
           >
             <Download size={15} aria-hidden="true" />
             Export JSON backup
           </button>
+          <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#c3430c] px-3.5 text-sm font-semibold text-white hover:bg-[#a93411]">
+            <Upload size={15} aria-hidden="true" />
+            <span>{cloudBusy ? 'Syncing…' : 'Import JSON backup to Cloud'}</span>
+            <input
+              type="file"
+              accept=".json,application/json"
+              disabled={cloudBusy}
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) {
+                  void onImportBackup(file);
+                }
+              }}
+            />
+          </label>
+          {localBackupSummary && onUploadLocalBackupToCloud && (
+            <button
+              type="button"
+              disabled={cloudBusy}
+              onClick={() => void onUploadLocalBackupToCloud()}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#e8b89a] bg-[#fff5ec] px-3.5 text-sm font-semibold text-[#a3370c] hover:bg-[#ffead9] disabled:opacity-60"
+            >
+              <CloudUpload size={15} aria-hidden="true" />
+              Upload this browser’s local data ({localBackupSummary.vehicleCount} cars,{' '}
+              {localBackupSummary.bookingCount} bookings)
+            </button>
+          )}
           <button
             type="button"
+            disabled={cloudBusy}
             onClick={onLoadSampleData}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#d9dde5] bg-white px-3.5 text-sm font-semibold text-[#344054] hover:bg-[#f7f8fa]"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#d9dde5] bg-white px-3.5 text-sm font-semibold text-[#344054] hover:bg-[#f7f8fa] disabled:opacity-60"
           >
             <RotateCcw size={15} aria-hidden="true" />
             Load sample fleet
@@ -627,11 +709,12 @@ export function SettingsView({
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                disabled={cloudBusy}
                 onClick={() => {
                   onClearWorkspace();
                   setConfirmClear(false);
                 }}
-                className="min-h-[40px] rounded-lg bg-[#d4253a] px-3.5 text-sm font-semibold text-white hover:bg-[#b51f37]"
+                className="min-h-[40px] rounded-lg bg-[#d4253a] px-3.5 text-sm font-semibold text-white hover:bg-[#b51f37] disabled:opacity-60"
               >
                 Confirm clear all
               </button>
@@ -646,8 +729,9 @@ export function SettingsView({
           ) : (
             <button
               type="button"
+              disabled={cloudBusy}
               onClick={() => setConfirmClear(true)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#f2c3cb] bg-white px-3.5 text-sm font-semibold text-[#d4253a] hover:bg-[#fff5f6]"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#f2c3cb] bg-white px-3.5 text-sm font-semibold text-[#d4253a] hover:bg-[#fff5f6] disabled:opacity-60"
             >
               <Trash2 size={15} aria-hidden="true" />
               Clear all records

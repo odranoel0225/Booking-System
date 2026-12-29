@@ -5,14 +5,28 @@ import {
   CarFront,
   ChevronLeft,
   ChevronRight,
-  Clock,
   MapPin,
   Pencil,
   Plus,
+  Receipt,
+  TrendingDown,
+  TrendingUp,
   Wallet,
 } from 'lucide-react';
-import { SUBCON_COMMISSION_RATE } from '../constants';
-import type { Booking, NavTab, Vehicle } from '../types';
+import {
+  computeOwnedFinancialAnalytics,
+  createDefaultAnalyticsFilter,
+  getAvailableAnalyticsYears,
+  isSubconDirectBooking,
+  roundMoney,
+} from '../analyticsUtils';
+import type {
+  AnalyticsPeriodFilter,
+  Booking,
+  NavTab,
+  Vehicle,
+  VehicleExpense,
+} from '../types';
 import {
   addDaysToDateStr,
   formatDateTimePHT,
@@ -22,18 +36,21 @@ import {
   getManilaHeadingDate,
   getManilaNowInput,
   getManilaTodayDate,
-  getNorthBicolRate,
   getVehicleRentalStatus,
 } from '../utils';
+import { AnalyticsPeriodBar } from './AnalyticsPeriodBar';
+import { IncomeExpenseChart } from './IncomeExpenseChart';
 import { StatusBadge } from './StatusBadge';
 import { VehicleThumb } from './VehicleThumb';
 
 interface OverviewViewProps {
   vehicles: Vehicle[];
   bookings: Booking[];
+  expenses: VehicleExpense[];
   canEditFleet?: boolean;
   canCreateEditBookings?: boolean;
   canViewPayments?: boolean;
+  canViewExpenses?: boolean;
   onNavigate: (tab: NavTab) => void;
   onAddVehicle: () => void;
   onEditVehicle: (vehicle: Vehicle) => void;
@@ -44,9 +61,11 @@ interface OverviewViewProps {
 export function OverviewView({
   vehicles,
   bookings,
+  expenses,
   canEditFleet = true,
   canCreateEditBookings = true,
   canViewPayments = true,
+  canViewExpenses = true,
   onNavigate,
   onAddVehicle,
   onEditVehicle,
@@ -57,6 +76,11 @@ export function OverviewView({
   const nowInput = getManilaNowInput();
   const [weekOffset, setWeekOffset] = useState(0);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [analyticsFilter, setAnalyticsFilter] = useState<AnalyticsPeriodFilter>(() =>
+    createDefaultAnalyticsFilter(todayStr)
+  );
+
+  const showFinancials = canViewPayments || canViewExpenses;
 
   const weekDays = useMemo(() => {
     const start = addDaysToDateStr(todayStr, weekOffset * 7);
@@ -69,10 +93,16 @@ export function OverviewView({
       }).format(d);
       const dayNum = d.getUTCDate();
       const pickups = bookings.filter(
-        (b) => b.status !== 'Cancelled' && b.start.slice(0, 10) === iso
+        (b) =>
+          b.status !== 'Cancelled' &&
+          !isSubconDirectBooking(b) &&
+          b.start.slice(0, 10) === iso
       );
       const returns = bookings.filter(
-        (b) => b.status !== 'Cancelled' && b.end.slice(0, 10) === iso
+        (b) =>
+          b.status !== 'Cancelled' &&
+          !isSubconDirectBooking(b) &&
+          b.end.slice(0, 10) === iso
       );
       return { iso, dayLabel, dayNum, pickups, returns };
     });
@@ -83,118 +113,56 @@ export function OverviewView({
     [vehicles]
   );
 
-  const metrics = useMemo(() => {
-    const statusList = vehicles.map((v) => getVehicleRentalStatus(v, bookings, nowInput));
+  const availableYears = useMemo(
+    () => getAvailableAnalyticsYears(bookings, expenses, todayStr),
+    [bookings, expenses, todayStr]
+  );
+
+  const fleetStatus = useMemo(() => {
+    const statusList = vehicles.map((v) =>
+      getVehicleRentalStatus(v, bookings, nowInput)
+    );
     const available = statusList.filter((s) => s === 'Available').length;
     const onRent = statusList.filter((s) => s === 'On rent').length;
+    const unavailable = statusList.filter((s) => s === 'Unavailable').length;
     const maintenance = statusList.filter((s) => s === 'Maintenance').length;
     const reserved = statusList.filter((s) => s === 'Reserved').length;
-
-    const roundMoney = (val: number) => Math.round(val * 100) / 100;
-
-    const validBookings = bookings.filter((b) => b.status !== 'Cancelled');
-    const collected = roundMoney(validBookings.reduce((sum, b) => sum + b.paid, 0));
-    const outstanding = roundMoney(
-      validBookings.reduce((sum, b) => sum + Math.max(0, b.total - b.paid), 0)
-    );
-    const unpaidCount = validBookings.filter((b) => b.total > b.paid).length;
-
-    let ownedCollected = 0;
-    let ownedBookingCount = 0;
-    let subconGross = 0;
-    let subconCommission = 0;
-    let subconNet = 0;
-    let subconBookingCount = 0;
-
-    const subconByVehicle = new Map<
-      string,
-      {
-        vehicle: Vehicle;
-        dailyRate: number;
-        dailyCommission: number;
-        northBicolCommission: number;
-        bookingCount: number;
-        gross: number;
-        commission: number;
-        net: number;
-      }
-    >();
-
-    for (const v of vehicles) {
-      if (v.ownership === 'subcon') {
-        subconByVehicle.set(v.id, {
-          vehicle: v,
-          dailyRate: v.rate,
-          dailyCommission: roundMoney(v.rate * SUBCON_COMMISSION_RATE),
-          northBicolCommission: roundMoney(
-            getNorthBicolRate(v) * SUBCON_COMMISSION_RATE
-          ),
-          bookingCount: 0,
-          gross: 0,
-          commission: 0,
-          net: 0,
-        });
-      }
-    }
-
-    for (const b of validBookings) {
-      const v = vehicleMap.get(b.vehicleId);
-      if (v?.ownership === 'subcon') {
-        const comm = roundMoney(b.paid * SUBCON_COMMISSION_RATE);
-        const net = roundMoney(b.paid - comm);
-        subconGross = roundMoney(subconGross + b.paid);
-        subconCommission = roundMoney(subconCommission + comm);
-        subconNet = roundMoney(subconNet + net);
-        subconBookingCount += 1;
-
-        const entry = subconByVehicle.get(v.id);
-        if (entry) {
-          entry.bookingCount += 1;
-          entry.gross = roundMoney(entry.gross + b.paid);
-          entry.commission = roundMoney(entry.commission + comm);
-          entry.net = roundMoney(entry.net + net);
-        }
-      } else {
-        ownedCollected = roundMoney(ownedCollected + b.paid);
-        ownedBookingCount += 1;
-      }
-    }
-
-    const subconRows = Array.from(subconByVehicle.values());
-    const totalSubconDailyCommission = roundMoney(
-      subconRows.reduce((sum, r) => sum + r.dailyCommission, 0)
-    );
-    const totalOwnerEarnings = roundMoney(ownedCollected + subconCommission);
-
     return {
       total: vehicles.length,
       available,
       onRent,
+      unavailable,
       maintenance,
       reserved,
-      collected,
-      outstanding,
-      unpaidCount,
-      ownedCollected,
-      ownedBookingCount,
-      subconGross,
-      subconCommission,
-      subconNet,
-      subconBookingCount,
-      subconRows,
-      totalSubconDailyCommission,
-      totalOwnerEarnings,
     };
-  }, [vehicles, bookings, nowInput, vehicleMap]);
+  }, [vehicles, bookings, nowInput]);
+
+  const analytics = useMemo(
+    () =>
+      computeOwnedFinancialAnalytics(
+        vehicles,
+        bookings,
+        expenses,
+        analyticsFilter,
+        todayStr
+      ),
+    [vehicles, bookings, expenses, analyticsFilter, todayStr]
+  );
 
   const donutGradient = useMemo(() => {
-    const total = metrics.available + metrics.onRent + metrics.maintenance + metrics.reserved;
+    const total =
+      fleetStatus.available +
+      fleetStatus.onRent +
+      fleetStatus.unavailable +
+      fleetStatus.maintenance +
+      fleetStatus.reserved;
     if (!total) return '#e9ebef';
     const parts = [
-      { count: metrics.available, color: '#16a37a' },
-      { count: metrics.onRent, color: '#3b82f6' },
-      { count: metrics.maintenance, color: '#f4ab3c' },
-      { count: metrics.reserved, color: '#8b5cf6' },
+      { count: fleetStatus.available, color: '#16a37a' },
+      { count: fleetStatus.onRent, color: '#3b82f6' },
+      { count: fleetStatus.unavailable, color: '#ea580c' },
+      { count: fleetStatus.maintenance, color: '#f4ab3c' },
+      { count: fleetStatus.reserved, color: '#8b5cf6' },
     ];
     let acc = 0;
     const stops: string[] = [];
@@ -206,8 +174,7 @@ export function OverviewView({
       stops.push(`${part.color} ${start.toFixed(1)}% ${end.toFixed(1)}%`);
     }
     return `conic-gradient(${stops.join(', ')})`;
-  }, [metrics]);
-
+  }, [fleetStatus]);
 
   const upcomingActivity = useMemo(() => {
     const items: Array<{
@@ -220,26 +187,53 @@ export function OverviewView({
 
     for (const b of bookings) {
       if (b.status === 'Cancelled' || b.status === 'Completed') continue;
+      if (isSubconDirectBooking(b)) continue;
       const vName = vehicleMap.get(b.vehicleId)?.name || 'Rental vehicle';
       if (selectedDay) {
         if (b.start.slice(0, 10) === selectedDay) {
-          items.push({ id: `${b.id}-p`, type: 'Pickup', date: b.start, booking: b, vehicleName: vName });
+          items.push({
+            id: `${b.id}-p`,
+            type: 'Pickup',
+            date: b.start,
+            booking: b,
+            vehicleName: vName,
+          });
         }
         if (b.end.slice(0, 10) === selectedDay) {
-          items.push({ id: `${b.id}-r`, type: 'Return', date: b.end, booking: b, vehicleName: vName });
+          items.push({
+            id: `${b.id}-r`,
+            type: 'Return',
+            date: b.end,
+            booking: b,
+            vehicleName: vName,
+          });
         }
       } else {
         if (b.status === 'Reserved') {
-          items.push({ id: `${b.id}-p`, type: 'Pickup', date: b.start, booking: b, vehicleName: vName });
+          items.push({
+            id: `${b.id}-p`,
+            type: 'Pickup',
+            date: b.start,
+            booking: b,
+            vehicleName: vName,
+          });
         }
         if (b.status === 'Active' || b.status === 'Reserved') {
-          items.push({ id: `${b.id}-r`, type: 'Return', date: b.end, booking: b, vehicleName: vName });
+          items.push({
+            id: `${b.id}-r`,
+            type: 'Return',
+            date: b.end,
+            booking: b,
+            vehicleName: vName,
+          });
         }
       }
     }
 
     return items.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5);
   }, [bookings, vehicleMap, selectedDay]);
+
+  const netPositive = analytics.ownedNetIncome >= 0;
 
   return (
     <div className="space-y-5">
@@ -253,10 +247,21 @@ export function OverviewView({
             Fleet overview
           </h1>
           <p className="mt-1.5 text-[15px] text-[#667085]">
-            Here’s what’s happening with your rental business.
+            Sales, owned expenses, and net income analytics across your fleet.
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {canViewExpenses && (
+            <button
+              type="button"
+              onClick={() => onNavigate('Expenses')}
+              className="inline-flex min-h-[42px] items-center gap-2 whitespace-nowrap rounded-lg border border-[#d9dde5] bg-white px-4 py-2 text-sm font-semibold text-[#344054] transition hover:border-[#aeb4bf] hover:bg-[#f7f8fa]"
+            >
+              <Receipt size={16} aria-hidden="true" />
+              <span className="hidden sm:inline">Log expense</span>
+              <span className="sm:hidden">Expenses</span>
+            </button>
+          )}
           {canEditFleet && (
             <button
               type="button"
@@ -281,80 +286,307 @@ export function OverviewView({
         </div>
       </div>
 
-      {/* KPI Metrics */}
-      <div
-        className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
-          canViewPayments ? 'xl:grid-cols-4' : ''
-        }`}
-      >
-        <div className="rounded-[13px] border border-[#e9e1da] bg-white p-[18px]">
-          <div className="flex items-center justify-between gap-2 text-sm font-semibold text-[#5c6575]">
-            <span>Total vehicles</span>
-            <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[9px] bg-[#ffedf0] text-[#d92a41]">
-              <CarFront size={19} aria-hidden="true" />
-            </span>
+      {/* Analytics Period Filter Bar */}
+      {showFinancials && (
+        <AnalyticsPeriodBar
+          filter={analyticsFilter}
+          onChange={setAnalyticsFilter}
+          availableYears={availableYears}
+          periodSummary={analytics.periodLabel}
+        />
+      )}
+
+      {/* Primary KPI Strip */}
+      {showFinancials ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {/* 1. Owned Income */}
+          <div className="rounded-[13px] border border-[#e9e1da] bg-white p-[18px]">
+            <div className="flex items-center justify-between gap-2 text-sm font-semibold text-[#5c6575]">
+              <span>Owned income</span>
+              <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[9px] bg-[#e8f8f2] text-[#078461]">
+                <Wallet size={19} aria-hidden="true" />
+              </span>
+            </div>
+            <div className="tabular-nums mt-3 mb-1.5 truncate text-[26px] font-bold tracking-[-0.03em] text-[#262321] sm:text-[30px]">
+              {formatPHP(analytics.ownedCollected)}
+            </div>
+            <div className="tabular-nums text-xs text-[#778091]">
+              {analytics.ownedBookingCount} owned booking
+              {analytics.ownedBookingCount === 1 ? '' : 's'} · Bal.{' '}
+              {formatPHP(analytics.ownedOutstanding)}
+            </div>
           </div>
-          <div className="tabular-nums mt-3 mb-1.5 text-[28px] font-bold tracking-[-0.03em] text-[#262321] sm:text-[32px]">
-            {metrics.total}
+
+          {/* 2. Total Owned Expenses */}
+          <div className="rounded-[13px] border border-[#e9e1da] bg-white p-[18px]">
+            <div className="flex items-center justify-between gap-2 text-sm font-semibold text-[#5c6575]">
+              <span>Total owned expenses</span>
+              <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[9px] bg-[#ffedf0] text-[#b42336]">
+                <Receipt size={19} aria-hidden="true" />
+              </span>
+            </div>
+            <div className="tabular-nums mt-3 mb-1.5 truncate text-[26px] font-bold tracking-[-0.03em] text-[#b42336] sm:text-[30px]">
+              −{formatPHP(analytics.totalOwnedExpenses)}
+            </div>
+            <div className="tabular-nums truncate text-xs text-[#778091]">
+              Amort {formatPHP(analytics.amortizationTotal)} · Maint{' '}
+              {formatPHP(analytics.loggedMaintenanceTotal)} · GPS/Other{' '}
+              {formatPHP(roundMoney(analytics.totalGpsLoad + analytics.loggedOtherTotal))}
+            </div>
           </div>
-          <div className="text-xs text-[#778091]">
-            {metrics.available} available to rent
+
+          {/* 3. Owned Net Income (Owned Income - Owned Expenses) */}
+          <div
+            className={`rounded-[13px] border p-[18px] ${
+              netPositive
+                ? 'border-[#b9e6d3] bg-[#f4fcf8]'
+                : 'border-[#f5c2c7] bg-[#fff7f8]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-sm font-semibold text-[#344054]">
+              <span>Owned net income</span>
+              <span
+                className={`grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[9px] ${
+                  netPositive
+                    ? 'bg-[#dcf6ea] text-[#078461]'
+                    : 'bg-[#fde4e7] text-[#b42336]'
+                }`}
+              >
+                {netPositive ? (
+                  <TrendingUp size={19} aria-hidden="true" />
+                ) : (
+                  <TrendingDown size={19} aria-hidden="true" />
+                )}
+              </span>
+            </div>
+            <div
+              className={`tabular-nums mt-3 mb-1.5 truncate text-[26px] font-bold tracking-[-0.03em] sm:text-[30px] ${
+                netPositive ? 'text-[#078461]' : 'text-[#b42336]'
+              }`}
+            >
+              {netPositive ? '+' : '−'}
+              {formatPHP(Math.abs(analytics.ownedNetIncome))}
+            </div>
+            <div className="text-xs text-[#5c6575]">
+              Owned income minus owned expenses
+            </div>
+          </div>
+
+          {/* 4. Fleet Status */}
+          <div className="rounded-[13px] border border-[#e9e1da] bg-white p-[18px]">
+            <div className="flex items-center justify-between gap-2 text-sm font-semibold text-[#5c6575]">
+              <span>Fleet status</span>
+              <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[9px] bg-[#edf4ff] text-[#3678da]">
+                <CarFront size={19} aria-hidden="true" />
+              </span>
+            </div>
+            <div className="tabular-nums mt-3 mb-1.5 text-[26px] font-bold tracking-[-0.03em] text-[#262321] sm:text-[30px]">
+              {fleetStatus.onRent}
+              <span className="ml-1.5 text-sm font-semibold text-[#667085]">
+                / {fleetStatus.total} on rent
+              </span>
+            </div>
+            <div className="tabular-nums text-xs text-[#778091]">
+              {fleetStatus.available} available · {fleetStatus.maintenance} maintenance
+              {fleetStatus.unavailable > 0 ? ` · ${fleetStatus.unavailable} blocked` : ''}
+            </div>
           </div>
         </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="rounded-[13px] border border-[#e9e1da] bg-white p-[18px]">
+            <div className="flex items-center justify-between gap-2 text-sm font-semibold text-[#5c6575]">
+              <span>Total vehicles</span>
+              <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[9px] bg-[#ffedf0] text-[#d92a41]">
+                <CarFront size={19} aria-hidden="true" />
+              </span>
+            </div>
+            <div className="tabular-nums mt-3 mb-1.5 text-[28px] font-bold tracking-[-0.03em] text-[#262321] sm:text-[32px]">
+              {fleetStatus.total}
+            </div>
+            <div className="text-xs text-[#778091]">
+              {fleetStatus.available} available to rent
+            </div>
+          </div>
 
-        <div className="rounded-[13px] border border-[#e9e1da] bg-white p-[18px]">
-          <div className="flex items-center justify-between gap-2 text-sm font-semibold text-[#5c6575]">
-            <span>On rental</span>
-            <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[9px] bg-[#edf4ff] text-[#3678da]">
-              <CalendarDays size={19} aria-hidden="true" />
-            </span>
-          </div>
-          <div className="tabular-nums mt-3 mb-1.5 text-[28px] font-bold tracking-[-0.03em] text-[#262321] sm:text-[32px]">
-            {metrics.onRent}
-          </div>
-          <div className="text-xs text-[#778091]">
-            {metrics.maintenance} in maintenance
+          <div className="rounded-[13px] border border-[#e9e1da] bg-white p-[18px]">
+            <div className="flex items-center justify-between gap-2 text-sm font-semibold text-[#5c6575]">
+              <span>On rental</span>
+              <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[9px] bg-[#edf4ff] text-[#3678da]">
+                <CalendarDays size={19} aria-hidden="true" />
+              </span>
+            </div>
+            <div className="tabular-nums mt-3 mb-1.5 text-[28px] font-bold tracking-[-0.03em] text-[#262321] sm:text-[32px]">
+              {fleetStatus.onRent}
+            </div>
+            <div className="text-xs text-[#778091]">
+              {fleetStatus.maintenance} in maintenance
+            </div>
           </div>
         </div>
+      )}
 
-        {canViewPayments && (
-          <>
-            <div className="rounded-[13px] border border-[#e9e1da] bg-white p-[18px]">
-              <div className="flex items-center justify-between gap-2 text-sm font-semibold text-[#5c6575]">
-                <span>Owned collected</span>
-                <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[9px] bg-[#e8f8f2] text-[#078461]">
-                  <Wallet size={19} aria-hidden="true" />
-                </span>
-              </div>
-              <div className="tabular-nums mt-3 mb-1.5 truncate text-[26px] font-bold tracking-[-0.03em] text-[#262321] sm:text-[30px]">
-                {formatPHP(metrics.ownedCollected)}
-              </div>
-              <div className="text-xs text-[#778091]">
-                {metrics.ownedBookingCount} owned booking
-                {metrics.ownedBookingCount === 1 ? '' : 's'} · 100% retained
-              </div>
+      {/* Income vs. Expenses Analytics Chart */}
+      {showFinancials && (
+        <IncomeExpenseChart
+          mode={analytics.chartMode}
+          title={analytics.chartTitle}
+          subtitle={analytics.chartSubtitle}
+          series={analytics.chartSeries}
+          totalIncome={analytics.ownedCollected}
+          totalExpenses={analytics.totalOwnedExpenses}
+          netIncome={analytics.ownedNetIncome}
+        />
+      )}
+
+      {/* Per-Unit Owned Profit & Loss Table */}
+      {showFinancials && (
+        <section className="overflow-hidden rounded-[13px] border border-[#e9e1da] bg-white">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#edf0f3] px-5 py-4">
+            <div>
+              <h2 className="text-lg font-bold tracking-[-0.02em] text-[#262321]">
+                Owned units income &amp; expenses
+              </h2>
+              <p className="mt-0.5 text-[13px] text-[#667085]">
+                {analytics.periodLabel} · {analytics.effectiveMonthsSummary}
+              </p>
             </div>
+            {canViewExpenses && (
+              <button
+                type="button"
+                onClick={() => onNavigate('Expenses')}
+                className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg border border-[#d9dde5] bg-white px-3 text-xs font-semibold text-[#344054] transition hover:border-[#c3430c] hover:text-[#c3430c]"
+              >
+                Manage expenses &amp; loans
+                <ChevronRight size={14} aria-hidden="true" />
+              </button>
+            )}
+          </div>
 
-            <div className="rounded-[13px] border border-[#e9e1da] bg-white p-[18px]">
-              <div className="flex items-center justify-between gap-2 text-sm font-semibold text-[#5c6575]">
-                <span>Outstanding balance</span>
-                <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[9px] bg-[#fff4de] text-[#b97515]">
-                  <Clock size={19} aria-hidden="true" />
-                </span>
-              </div>
-              <div className="tabular-nums mt-3 mb-1.5 truncate text-[26px] font-bold tracking-[-0.03em] text-[#262321] sm:text-[30px]">
-                {formatPHP(metrics.outstanding)}
-              </div>
-              <div className="text-xs text-[#778091]">
-                {metrics.unpaidCount} unpaid or partial booking
-                {metrics.unpaidCount === 1 ? '' : 's'}
-              </div>
+          {analytics.ownedUnitRows.length === 0 ? (
+            <div className="px-5 py-7 text-center text-sm text-[#667085]">
+              No owned units in your fleet yet.
             </div>
-          </>
-        )}
-      </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[780px] border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-[#e9e1da] bg-[#f7f8fa] text-xs font-semibold text-[#687284]">
+                    <th className="py-3 pl-5 pr-4">Owned unit</th>
+                    <th className="px-4 py-3 text-right">Collected</th>
+                    <th className="px-4 py-3 text-right">Bank amort.</th>
+                    <th className="px-4 py-3 text-right">Maintenance</th>
+                    <th className="px-4 py-3 text-right">GPS &amp; other</th>
+                    <th className="px-4 py-3 text-right">Total expenses</th>
+                    <th className="py-3 pl-4 pr-5 text-right">Net income</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#edf0f3] text-sm">
+                  {analytics.ownedUnitRows.map((row) => {
+                    const gpsAndOther = roundMoney(
+                      row.gpsLoadTotal + row.otherExpenses
+                    );
+                    const rowPos = row.netIncome >= 0;
+                    return (
+                      <tr
+                        key={row.id}
+                        className="transition-colors hover:bg-[#fafbfc]"
+                      >
+                        <td className="py-3 pl-5 pr-4">
+                          <div className="flex items-center gap-2.5">
+                            {row.vehicle ? (
+                              <VehicleThumb
+                                vehicle={row.vehicle}
+                                className="h-[34px] w-[46px]"
+                              />
+                            ) : (
+                              <div className="grid h-[34px] w-[46px] shrink-0 place-items-center rounded-md bg-[#f5f2ee] text-[#8c5a3c]">
+                                <Receipt size={16} aria-hidden="true" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="truncate font-semibold text-[#262321]">
+                                {row.name}
+                              </div>
+                              <div className="text-xs text-[#667085]">
+                                {row.plate}
+                                {!row.isFleetWide &&
+                                  ` · ${row.bookingCount} booking${
+                                    row.bookingCount === 1 ? '' : 's'
+                                  }`}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="tabular-nums px-4 py-3 text-right font-semibold text-[#262321]">
+                          {formatPHP(row.collected)}
+                        </td>
+                        <td className="tabular-nums px-4 py-3 text-right text-[#5c6575]">
+                          {row.amortization > 0 ? formatPHP(row.amortization) : '—'}
+                        </td>
+                        <td className="tabular-nums px-4 py-3 text-right text-[#5c6575]">
+                          {row.maintenance > 0 ? formatPHP(row.maintenance) : '—'}
+                        </td>
+                        <td className="tabular-nums px-4 py-3 text-right text-[#5c6575]">
+                          {gpsAndOther > 0 ? formatPHP(gpsAndOther) : '—'}
+                        </td>
+                        <td className="tabular-nums px-4 py-3 text-right font-semibold text-[#b42336]">
+                          {row.totalExpenses > 0
+                            ? `−${formatPHP(row.totalExpenses)}`
+                            : '₱0.00'}
+                        </td>
+                        <td
+                          className={`tabular-nums py-3 pl-4 pr-5 text-right font-bold ${
+                            rowPos ? 'text-[#078461]' : 'text-[#b42336]'
+                          }`}
+                        >
+                          {rowPos ? '+' : '−'}
+                          {formatPHP(Math.abs(row.netIncome))}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-[#e9e1da] bg-[#faf7f4] text-sm font-bold text-[#262321]">
+                    <td className="py-3 pl-5 pr-4">
+                      Total ({analytics.ownedUnitCount} owned unit
+                      {analytics.ownedUnitCount === 1 ? '' : 's'})
+                    </td>
+                    <td className="tabular-nums px-4 py-3 text-right">
+                      {formatPHP(analytics.ownedCollected)}
+                    </td>
+                    <td className="tabular-nums px-4 py-3 text-right text-[#5c6575]">
+                      {formatPHP(analytics.amortizationTotal)}
+                    </td>
+                    <td className="tabular-nums px-4 py-3 text-right text-[#5c6575]">
+                      {formatPHP(analytics.loggedMaintenanceTotal)}
+                    </td>
+                    <td className="tabular-nums px-4 py-3 text-right text-[#5c6575]">
+                      {formatPHP(
+                        roundMoney(analytics.totalGpsLoad + analytics.loggedOtherTotal)
+                      )}
+                    </td>
+                    <td className="tabular-nums px-4 py-3 text-right text-[#b42336]">
+                      −{formatPHP(analytics.totalOwnedExpenses)}
+                    </td>
+                    <td
+                      className={`tabular-nums py-3 pl-4 pr-5 text-right ${
+                        netPositive ? 'text-[#078461]' : 'text-[#b42336]'
+                      }`}
+                    >
+                      {netPositive ? '+' : '−'}
+                      {formatPHP(Math.abs(analytics.ownedNetIncome))}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
 
-      {/* Owned vs. Subcon Payments Breakdown */}
+      {/* Owned vs. Subcon Payments Breakdown (filtered by same period) */}
       {canViewPayments && (
         <section className="overflow-hidden rounded-[13px] border border-[#e9e1da] bg-white">
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#edf0f3] px-5 py-4">
@@ -363,7 +595,8 @@ export function OverviewView({
                 Payments by unit ownership
               </h2>
               <p className="mt-0.5 text-[13px] text-[#667085]">
-                Owned units kept in full. Subcon bookings deduct 8% commission.
+                {analytics.periodLabel} · Subcon bookings from RJEY &amp; Online website
+                deduct 8% commission (Partner Direct bookings are 0%).
               </p>
             </div>
             <button
@@ -382,11 +615,11 @@ export function OverviewView({
                 Owned units collected
               </div>
               <div className="tabular-nums mt-1.5 text-[22px] font-bold tracking-[-0.02em] text-[#262321]">
-                {formatPHP(metrics.ownedCollected)}
+                {formatPHP(analytics.ownedCollected)}
               </div>
               <div className="mt-1 text-xs text-[#778091]">
-                {metrics.ownedBookingCount} booking
-                {metrics.ownedBookingCount === 1 ? '' : 's'}
+                {analytics.ownedBookingCount} booking
+                {analytics.ownedBookingCount === 1 ? '' : 's'}
               </div>
             </div>
 
@@ -395,10 +628,13 @@ export function OverviewView({
                 Subcon 8% commission
               </div>
               <div className="tabular-nums mt-1.5 text-[22px] font-bold tracking-[-0.02em] text-[#a3370c]">
-                {formatPHP(metrics.subconCommission)}
+                {formatPHP(analytics.subconCommission)}
               </div>
               <div className="mt-1 text-xs text-[#8c5a3c]">
-                8% of {formatPHP(metrics.subconGross)} gross
+                8% of {formatPHP(analytics.subconGross)} gross
+                {analytics.subconDirectBookingCount > 0
+                  ? ` · ${analytics.subconDirectBookingCount} direct (0%)`
+                  : ''}
               </div>
             </div>
 
@@ -407,27 +643,28 @@ export function OverviewView({
                 Subcon collected (net)
               </div>
               <div className="tabular-nums mt-1.5 text-[22px] font-bold tracking-[-0.02em] text-[#262321]">
-                {formatPHP(metrics.subconNet)}
+                {formatPHP(analytics.subconNet)}
               </div>
               <div className="mt-1 text-xs text-[#778091]">
                 8% commission already deducted
               </div>
             </div>
 
-            <div className="rounded-xl border border-[#b9e6d3] bg-[#effbf5] p-4">
-              <div className="text-xs font-semibold text-[#076347]">
-                Your total earnings
+            <div className="rounded-xl border border-[#e9e1da] bg-white p-4">
+              <div className="text-xs font-semibold text-[#5c6575]">
+                Outstanding balance
               </div>
-              <div className="tabular-nums mt-1.5 text-[22px] font-bold tracking-[-0.02em] text-[#076347]">
-                {formatPHP(metrics.totalOwnerEarnings)}
+              <div className="tabular-nums mt-1.5 text-[22px] font-bold tracking-[-0.02em] text-[#b97515]">
+                {formatPHP(analytics.allOutstanding)}
               </div>
-              <div className="mt-1 text-xs text-[#1f6a4f]">
-                Owned + 8% subcon share
+              <div className="mt-1 text-xs text-[#778091]">
+                {analytics.allUnpaidCount} unpaid or partial booking
+                {analytics.allUnpaidCount === 1 ? '' : 's'}
               </div>
             </div>
           </div>
 
-          {metrics.subconRows.length > 0 ? (
+          {analytics.subconRows.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[680px] border-collapse text-left">
                 <thead>
@@ -443,7 +680,7 @@ export function OverviewView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#edf0f3] text-sm">
-                  {metrics.subconRows.map((row) => (
+                  {analytics.subconRows.map((row) => (
                     <tr key={row.vehicle.id} className="hover:bg-[#fafbfc]">
                       <td className="py-3 pl-5 pr-4">
                         <div className="flex items-center gap-2.5">
@@ -457,7 +694,10 @@ export function OverviewView({
                             </div>
                             <div className="text-xs text-[#667085]">
                               {row.vehicle.plate || 'No plate'} · {row.bookingCount}{' '}
-                              booking{row.bookingCount === 1 ? '' : 's'}
+                              RJEY/Online
+                              {row.directBookingCount > 0
+                                ? ` · ${row.directBookingCount} direct (0%)`
+                                : ''}
                             </div>
                           </div>
                         </div>
@@ -486,23 +726,23 @@ export function OverviewView({
                 <tfoot>
                   <tr className="border-t border-[#e9e1da] bg-[#faf7f4] text-sm font-bold text-[#262321]">
                     <td className="py-3 pl-5 pr-4">
-                      Total ({metrics.subconRows.length} subcon unit
-                      {metrics.subconRows.length === 1 ? '' : 's'})
+                      Total ({analytics.subconRows.length} subcon unit
+                      {analytics.subconRows.length === 1 ? '' : 's'})
                     </td>
                     <td className="px-4 py-3 text-right text-xs font-medium text-[#667085]">
                       Daily 8% total →
                     </td>
                     <td className="tabular-nums px-4 py-3 text-right text-[#a3370c]">
-                      {formatPHP(metrics.totalSubconDailyCommission)}
+                      {formatPHP(analytics.totalSubconDailyCommission)}
                     </td>
                     <td className="tabular-nums px-4 py-3 text-right text-[#5c6575]">
-                      {formatPHP(metrics.subconGross)}
+                      {formatPHP(analytics.subconGross)}
                     </td>
                     <td className="tabular-nums px-4 py-3 text-right text-[#a3370c]">
-                      {formatPHP(metrics.subconCommission)}
+                      {formatPHP(analytics.subconCommission)}
                     </td>
                     <td className="tabular-nums py-3 pl-4 pr-5 text-right text-[#262321]">
-                      {formatPHP(metrics.subconNet)}
+                      {formatPHP(analytics.subconNet)}
                     </td>
                   </tr>
                 </tfoot>
@@ -627,7 +867,9 @@ export function OverviewView({
           <div className="flex-1 border-t border-[#edf0f3] px-5 pt-4 pb-2">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
               <strong className="text-[13px] font-semibold text-[#262321]">
-                {selectedDay ? `Activity on ${formatShortDate(selectedDay)}` : 'Next activity'}
+                {selectedDay
+                  ? `Activity on ${formatShortDate(selectedDay)}`
+                  : 'Next activity'}
               </strong>
               <div className="flex items-center gap-3 text-[#667085]">
                 <span className="inline-flex items-center gap-1.5">
@@ -641,7 +883,11 @@ export function OverviewView({
 
             {upcomingActivity.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-8 text-center text-[#667085]">
-                <CalendarDays size={24} className="mb-2 text-[#9aa4b3]" aria-hidden="true" />
+                <CalendarDays
+                  size={24}
+                  className="mb-2 text-[#9aa4b3]"
+                  aria-hidden="true"
+                />
                 <span className="text-sm font-semibold text-[#344054]">
                   No upcoming activity
                 </span>
@@ -725,7 +971,7 @@ export function OverviewView({
               >
                 <div className="flex h-[136px] w-[136px] flex-col items-center justify-center rounded-full bg-white text-center">
                   <strong className="tabular-nums text-[34px] font-bold leading-none tracking-[-0.04em] text-[#262321]">
-                    {metrics.total}
+                    {fleetStatus.total}
                   </strong>
                   <span className="mt-1.5 text-xs text-[#687284]">
                     Total vehicles
@@ -736,10 +982,19 @@ export function OverviewView({
 
             <div className="space-y-3 px-6 pb-6">
               {[
-                { label: 'Available', color: '#16a37a', count: metrics.available },
-                { label: 'On rent', color: '#3b82f6', count: metrics.onRent },
-                { label: 'Maintenance', color: '#f4ab3c', count: metrics.maintenance },
-                { label: 'Reserved', color: '#8b5cf6', count: metrics.reserved },
+                { label: 'Available', color: '#16a37a', count: fleetStatus.available },
+                { label: 'On rent', color: '#3b82f6', count: fleetStatus.onRent },
+                {
+                  label: 'Unavailable (blocked)',
+                  color: '#ea580c',
+                  count: fleetStatus.unavailable,
+                },
+                {
+                  label: 'Maintenance',
+                  color: '#f4ab3c',
+                  count: fleetStatus.maintenance,
+                },
+                { label: 'Reserved', color: '#8b5cf6', count: fleetStatus.reserved },
               ].map((row) => (
                 <div
                   key={row.label}
@@ -835,7 +1090,11 @@ export function OverviewView({
                     <td className="px-4 py-3.5">
                       {vehicle.imei || vehicle.traccarId ? (
                         <div className="inline-flex items-center gap-1.5 text-[13px] text-[#455164]">
-                          <MapPin size={14} className="shrink-0 text-[#c3430c]" aria-hidden="true" />
+                          <MapPin
+                            size={14}
+                            className="shrink-0 text-[#c3430c]"
+                            aria-hidden="true"
+                          />
                           <span className="max-w-[180px] truncate">
                             {vehicle.location || vehicle.traccarId || vehicle.imei}
                           </span>

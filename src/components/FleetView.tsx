@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CarFront, MapPin, Pencil, Plus, Search } from 'lucide-react';
+import { CalendarOff, CarFront, MapPin, Pencil, Plus, Search } from 'lucide-react';
 import type { Booking, Vehicle } from '../types';
 import {
   formatDateTimePHT,
@@ -7,7 +7,9 @@ import {
   formatVehicleTypeLabel,
   getManilaNowInput,
   getNorthBicolRate,
+  getUpcomingUnavailableRanges,
   getVehicleRentalStatus,
+  isVehicleUnavailableAt,
 } from '../utils';
 import { StatusBadge } from './StatusBadge';
 import { VehicleThumb } from './VehicleThumb';
@@ -22,7 +24,15 @@ interface FleetViewProps {
   onNewBooking: (vehicleId: string) => void;
 }
 
-const STATUS_TABS = ['All', 'Available', 'On rent', 'Reserved', 'Maintenance', 'Draft'];
+const STATUS_TABS = [
+  'All',
+  'Available',
+  'On rent',
+  'Reserved',
+  'Unavailable',
+  'Maintenance',
+  'Draft',
+];
 
 export function FleetView({
   vehicles,
@@ -188,6 +198,33 @@ export function FleetView({
                             : 'Scheduled repair'}
                         </div>
                       )}
+                    {(() => {
+                      const activeBlock = isVehicleUnavailableAt(vehicle, nowInput);
+                      const upcomingBlocks = getUpcomingUnavailableRanges(vehicle, nowInput);
+                      if (activeBlock) {
+                        return (
+                          <div className="mt-1 text-[11px] font-medium text-[#9a3412]">
+                            Until {formatDateTimePHT(activeBlock.end)}
+                            {activeBlock.reason ? ` · ${activeBlock.reason}` : ''}
+                            {upcomingBlocks.length > 1
+                              ? ` (+${upcomingBlocks.length - 1} more)`
+                              : ''}
+                          </div>
+                        );
+                      }
+                      if (upcomingBlocks.length > 0) {
+                        return (
+                          <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-[#9a3412]">
+                            <CalendarOff size={11} className="shrink-0" aria-hidden="true" />
+                            <span>
+                              {upcomingBlocks.length} blocked · Next{' '}
+                              {formatDateTimePHT(upcomingBlocks[0].start)}
+                            </span>
+                          </div>
+                        );
+                      }
+                      return null;
+                    })()}
                   </td>
                   <td className="tabular-nums px-4 py-3.5">
                     <div className="font-semibold text-[#262321]">

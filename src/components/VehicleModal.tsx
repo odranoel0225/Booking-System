@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertCircle, Trash2, Upload, X } from 'lucide-react';
+import { AlertCircle, CalendarOff, Plus, Trash2, Upload, X } from 'lucide-react';
 import { SAMPLE_IMAGE_PATHS, VEHICLE_CATEGORIES } from '../constants';
 import type {
   CategoryRatesMap,
@@ -7,8 +7,15 @@ import type {
   Vehicle,
   VehicleCondition,
   VehicleOwnership,
+  VehicleUnavailableRange,
 } from '../types';
-import { getCategoryDefaultRate, getManilaNowInput, getNorthBicolRate } from '../utils';
+import {
+  formatDateTimePHT,
+  formatDuration,
+  getCategoryDefaultRate,
+  getManilaNowInput,
+  getNorthBicolRate,
+} from '../utils';
 
 interface VehicleModalProps {
   vehicle?: Vehicle;
@@ -33,6 +40,9 @@ export function VehicleModal({
       ? {
           ...vehicle,
           rateNorthBicol: getNorthBicolRate(vehicle),
+          unavailableDates: [...(vehicle.unavailableDates || [])].sort((a, b) =>
+            a.start.localeCompare(b.start)
+          ),
         }
       : {
           id: `veh-${Date.now()}`,
@@ -47,6 +57,7 @@ export function VehicleModal({
           rate: initialRates.rate,
           rateNorthBicol: initialRates.rateNorthBicol,
           condition: 'Ready',
+          unavailableDates: [],
           draft: false,
           onlineBooking: true,
           sampleImage: 'vios',
@@ -59,11 +70,60 @@ export function VehicleModal({
           notes: '',
         }
   );
+  const [blockStart, setBlockStart] = useState('');
+  const [blockEnd, setBlockEnd] = useState('');
+  const [blockReason, setBlockReason] = useState('');
+  const [blockError, setBlockError] = useState('');
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  const nowInput = getManilaNowInput();
+  const unavailableRanges = draft.unavailableDates || [];
+  const pastRangeCount = unavailableRanges.filter((r) => r.end <= nowInput).length;
+
   const update = (patch: Partial<Vehicle>) =>
     setDraft((prev) => ({ ...prev, ...patch }));
+
+  const handleAddUnavailableRange = () => {
+    setBlockError('');
+    if (!blockStart || !blockEnd) {
+      setBlockError('Select both start and end date & time.');
+      return;
+    }
+    if (blockEnd <= blockStart) {
+      setBlockError('End date & time must be after the start date & time.');
+      return;
+    }
+    if (unavailableRanges.length >= 50) {
+      setBlockError('Maximum of 50 blocked ranges per vehicle. Clear past entries first.');
+      return;
+    }
+    const nextRange: VehicleUnavailableRange = {
+      id: `blk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      start: blockStart,
+      end: blockEnd,
+      reason: blockReason.trim() || undefined,
+    };
+    const nextList = [...unavailableRanges, nextRange].sort((a, b) =>
+      a.start.localeCompare(b.start)
+    );
+    update({ unavailableDates: nextList });
+    setBlockStart('');
+    setBlockEnd('');
+    setBlockReason('');
+  };
+
+  const handleRemoveUnavailableRange = (rangeId: string) => {
+    update({
+      unavailableDates: unavailableRanges.filter((r) => r.id !== rangeId),
+    });
+  };
+
+  const handleClearPastUnavailable = () => {
+    update({
+      unavailableDates: unavailableRanges.filter((r) => r.end > nowInput),
+    });
+  };
 
   const handleCategoryChange = (nextCategory: string) => {
     const defaults = getCategoryDefaultRate(nextCategory, categoryRates);
@@ -124,6 +184,30 @@ export function VehicleModal({
       setError('Maintenance end date must be after the start date.');
       return;
     }
+
+    let finalUnavailable = [...unavailableRanges];
+    if (blockStart || blockEnd) {
+      if (!blockStart || !blockEnd) {
+        setError('Complete both start and end date & time for the blocked schedule, or clear the field.');
+        return;
+      }
+      if (blockEnd <= blockStart) {
+        setError('Blocked schedule end date & time must be after the start date & time.');
+        return;
+      }
+      if (finalUnavailable.length < 50) {
+        finalUnavailable = [
+          ...finalUnavailable,
+          {
+            id: `blk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            start: blockStart,
+            end: blockEnd,
+            reason: blockReason.trim() || undefined,
+          },
+        ].sort((a, b) => a.start.localeCompare(b.start));
+      }
+    }
+
     onSave({
       ...draft,
       name: draft.name.trim(),
@@ -143,6 +227,7 @@ export function VehicleModal({
         draft.condition === 'Maintenance' && draft.maintenanceNote?.trim()
           ? draft.maintenanceNote.trim()
           : undefined,
+      unavailableDates: finalUnavailable.length > 0 ? finalUnavailable : undefined,
       imei: draft.imei.trim(),
       traccarId: draft.traccarId.trim(),
       location: draft.location.trim(),
@@ -358,6 +443,161 @@ export function VehicleModal({
                 className="tabular-nums mt-1.5 min-h-[42px] w-full rounded-lg border border-[#e6b99f] bg-[#fffaf6] px-3 text-sm font-normal text-[#262321]"
               />
             </label>
+          </div>
+
+          {/* Blocked / Unavailable Date & Time Ranges */}
+          <div className="space-y-3.5 rounded-xl border border-[#e8cbb6] bg-[#fffaf5] p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5">
+                <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#ffedd5] text-[#c3430c]">
+                  <CalendarOff size={16} aria-hidden="true" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-[#262321]">
+                    Blocked / unavailable dates &amp; times
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#667085]">
+                    Block one or more schedules when this {draft.ownership === 'subcon' ? 'subcon' : 'owned'} unit
+                    is booked with another company, used personally, or unavailable. Blocked ranges prevent
+                    both admin and online bookings.
+                  </p>
+                </div>
+              </div>
+              {pastRangeCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearPastUnavailable}
+                  className="text-xs font-semibold text-[#c3430c] hover:underline"
+                >
+                  Clear {pastRangeCount} past
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-semibold text-[#455164]">
+                Unavailable from (PHT)
+                <input
+                  type="datetime-local"
+                  value={blockStart}
+                  onChange={(e) => {
+                    setBlockStart(e.target.value);
+                    setBlockError('');
+                  }}
+                  className="tabular-nums mt-1 min-h-[40px] w-full rounded-lg border border-[#e2cbb9] bg-white px-3 text-sm font-normal text-[#262321]"
+                />
+              </label>
+              <label className="block text-xs font-semibold text-[#455164]">
+                Unavailable until (PHT)
+                <input
+                  type="datetime-local"
+                  min={blockStart || undefined}
+                  value={blockEnd}
+                  onChange={(e) => {
+                    setBlockEnd(e.target.value);
+                    setBlockError('');
+                  }}
+                  className="tabular-nums mt-1 min-h-[40px] w-full rounded-lg border border-[#e2cbb9] bg-white px-3 text-sm font-normal text-[#262321]"
+                />
+              </label>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-[#455164]">
+                  Reason (internal note only — hidden from customers)
+                  <div className="mt-1 flex flex-col gap-2 sm:flex-row">
+                    <input
+                      type="text"
+                      maxLength={160}
+                      value={blockReason}
+                      onChange={(e) => setBlockReason(e.target.value)}
+                      placeholder="e.g. Booked with another rental, Owner personal use"
+                      className="min-h-[40px] flex-1 rounded-lg border border-[#e2cbb9] bg-white px-3 text-sm font-normal text-[#262321]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddUnavailableRange}
+                      className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#c3430c] px-3.5 text-xs font-semibold text-white transition hover:bg-[#a93411]"
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      Add blocked range
+                    </button>
+                  </div>
+                </label>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="text-[#667085]">Quick fill:</span>
+                  {['Booked with another rental', 'Personal use', 'Subcon unavailable'].map(
+                    (preset) => (
+                      <button
+                        type="button"
+                        key={preset}
+                        onClick={() => setBlockReason(preset)}
+                        className="rounded border border-[#e2cbb9] bg-white px-2 py-0.5 font-medium text-[#5c4030] transition hover:border-[#c3430c] hover:text-[#c3430c]"
+                      >
+                        {preset}
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {blockError && (
+              <p className="flex items-center gap-1.5 rounded-lg bg-[#fff0f2] px-3 py-2 text-xs font-medium text-[#b42336]">
+                <AlertCircle size={14} aria-hidden="true" />
+                {blockError}
+              </p>
+            )}
+
+            {unavailableRanges.length > 0 ? (
+              <div className="divide-y divide-[#efe2d8] overflow-hidden rounded-lg border border-[#e9d8ca] bg-white">
+                {unavailableRanges.map((range) => {
+                  const isPast = range.end <= nowInput;
+                  const isActiveNow = range.start <= nowInput && range.end > nowInput;
+                  return (
+                    <div
+                      key={range.id}
+                      className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs ${
+                        isPast ? 'bg-[#fafafa] opacity-70' : ''
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="tabular-nums font-semibold text-[#262321]">
+                            {formatDateTimePHT(range.start)} → {formatDateTimePHT(range.end)}
+                          </span>
+                          <span className="text-[11px] text-[#667085]">
+                            ({formatDuration(range.start, range.end)})
+                          </span>
+                          {isActiveNow ? (
+                            <span className="font-bold text-[#c3430c]">· Active now</span>
+                          ) : isPast ? (
+                            <span className="text-[#87909d]">· Past</span>
+                          ) : (
+                            <span className="font-medium text-[#985408]">· Upcoming</span>
+                          )}
+                        </div>
+                        {range.reason && (
+                          <div className="mt-0.5 truncate text-[11px] text-[#5c4b40]">
+                            {range.reason}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveUnavailableRange(range.id)}
+                        aria-label={`Remove blocked range ${formatDateTimePHT(range.start)}`}
+                        className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-[#87909d] transition hover:bg-[#fff0f2] hover:text-[#d4253a]"
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-[#87909d]">
+                No blocked dates set. This unit is open whenever it has no overlapping bookings.
+              </p>
+            )}
           </div>
 
           {/* Photo Picker */}
